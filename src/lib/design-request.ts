@@ -22,6 +22,17 @@ export const DESIGN_PROVIDER_OPTIONS = {
     google: { thinkingConfig: { thinkingBudget: DESIGN_THINKING_BUDGET } } satisfies GoogleGenerativeAIProviderOptions,
 }
 
+// A design that stops before it's finished is tried twice more, each time with less thinking: a dense
+// page that ran out on the first try gets more of the output for itself (eval run 4's dashboard
+// stopped early twice at 4,096). 0 turns thinking off.
+export const DESIGN_RETRY_THINKING_BUDGETS = [DESIGN_THINKING_BUDGET, 1_024, 0] as const
+// The wait before each retry, ms
+export const DESIGN_RETRY_DELAYS = [500, 1_500] as const
+
+export const designProviderOptions = (thinkingBudget: number = DESIGN_THINKING_BUDGET) => ({
+    google: { thinkingConfig: { thinkingBudget } } satisfies GoogleGenerativeAIProviderOptions,
+})
+
 // The kinds of page a workflow adds next to a design, in the order the client asks for them
 export const WORKFLOW_PAGE_TYPES = [
     "Dashboard: the key figures, a chart and recent activity for the product on the main page",

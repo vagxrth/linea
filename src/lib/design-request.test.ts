@@ -3,7 +3,7 @@ import type { StyleGuide } from "@/redux/api/style-guide"
 import { BANNED_COPY_WORDS, COPY_POLICY, COPY_REMINDER, designSystemPrompt, GENERATION_MODES, PAGE_KINDS, PAGE_RECIPES } from "@/prompts"
 import { EVAL_FIXTURES } from "../../scripts/eval-fixtures"
 import { buildDesignContract } from "./design-contract"
-import { DESIGN_MAX_OUTPUT_TOKENS, DESIGN_PROVIDER_OPTIONS, DESIGN_TEMPERATURE, DESIGN_THINKING_BUDGET, designPrompt, designRequestText, pageKindFor, WORKFLOW_PAGE_TYPES } from "./design-request"
+import { DESIGN_MAX_OUTPUT_TOKENS, DESIGN_PROVIDER_OPTIONS, DESIGN_RETRY_DELAYS, DESIGN_RETRY_THINKING_BUDGETS, designProviderOptions, DESIGN_TEMPERATURE, DESIGN_THINKING_BUDGET, designPrompt, designRequestText, pageKindFor, WORKFLOW_PAGE_TYPES } from "./design-request"
 import { buildImageManifest } from "./image-manifest"
 import { OUTLINE_VERSION, truncateOutline, type FrameOutline } from "./wireframe-outline"
 
@@ -203,6 +203,10 @@ describe("the request text", () => {
         // Thinking counts against the output limit, so it's capped well under it
         expect(DESIGN_THINKING_BUDGET).toBe(4_096)
         expect(DESIGN_PROVIDER_OPTIONS).toEqual({ google: { thinkingConfig: { thinkingBudget: 4_096 } } })
+        // Retries think less: 4,096, then 1,024, then none, after 500ms and 1,500ms
+        expect(DESIGN_RETRY_THINKING_BUDGETS).toEqual([4_096, 1_024, 0])
+        expect(DESIGN_RETRY_DELAYS).toEqual([500, 1_500])
+        expect(designProviderOptions(0)).toEqual({ google: { thinkingConfig: { thinkingBudget: 0 } } })
     })
 })
 
@@ -324,7 +328,7 @@ describe("the rules run 3 asked for", () => {
     })
 
     it("have the landing page add proof, an offer, a closing call to action and a footer when the wireframe lacks them", () => {
-        expect(PAGE_RECIPES.landing).toContain("a proof section (product facts or partner names), an offer or pricing section (what's sold and from what price), a closing call to action that repeats the main button, and a footer")
+        expect(PAGE_RECIPES.landing).toContain("one concrete proof band (a strip of three figures about the product itself, such as kinds stocked, days to deliver and a guarantee period; a customer-quote slot in neutral text, \"Customer quote\"; or a row of partner names), never a vague \"trusted by\" line, an offer or pricing section (what's sold and from what price), a closing call to action that repeats the main button, and a footer")
     })
 
     it("have settings group controls into section cards, fill an empty half with a summary card, and draw toggles as switches", () => {
@@ -336,5 +340,24 @@ describe("the rules run 3 asked for", () => {
 
     it("give a dashboard a mobile nav when its sidebar hides, and scroll wide tables", () => {
         expect(PAGE_RECIPES.dashboard).toContain("a sidebar hidden there (hidden md:flex) comes with a compact top bar or a horizontal nav strip (md:hidden) carrying the same links, and wide tables sit in overflow-x-auto")
+    })
+})
+
+describe("the rules run 4 asked for", () => {
+    it("give every contract color a variable, and say variants only work through them", () => {
+        for (const mode of GENERATION_MODES) {
+            const system = designSystemPrompt(mode)
+            expect(system, mode).toContain("plus a variable for each of contract.colors, named --c- and the role in kebab-case: --c-background, --c-foreground")
+            expect(system, mode).toContain("Tailwind's variants (hover:, focus:, active:, checked:, peer-checked:, group-hover:, md: and the rest) never work on the .c-* classes")
+            expect(system, mode).toContain("peer-checked:bg-[var(--c-primary)], hover:text-[var(--c-primary-foreground)]")
+        }
+        expect(PAGE_RECIPES.settings).toContain("whose track turns on with peer-checked:bg-[var(--c-primary)], never peer-checked:c-primary-bg")
+    })
+
+    it("ask settings for two or more titled sections, and a landing page for a concrete proof band", () => {
+        expect(PAGE_RECIPES.settings).toContain("At least two titled section cards for the wireframe's controls")
+        expect(PAGE_RECIPES.landing).toContain("one concrete proof band (a strip of three figures about the product itself")
+        // Still within the copy policy: no invented ratings or quotes
+        expect(PAGE_RECIPES.landing).toContain('a customer-quote slot in neutral text, "Customer quote"')
     })
 })
