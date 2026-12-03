@@ -3,7 +3,9 @@ import { EVAL_FIXTURES } from "../../scripts/eval-fixtures"
 import { BANNED_COPY_WORDS } from "../prompts/design"
 import { buildDesignContract } from "./design-contract"
 import { BANNED_PATTERNS, errorCount, touchedBy, issueSummary, REPAIR_LIST_LIMIT, repairProblems, validate, type Issue, type ValidationContext } from "./design-validator"
-import { DASHBOARD_INITIAL, DASHBOARD_REFINE, DASHBOARD_REPAIRED, LANDING_INITIAL, LANDING_REFINE, RUN2_DASHBOARD_INITIAL, RUN2_DASHBOARD_REFINE, RUN2_LANDING_INITIAL, RUN2_SETTINGS_INITIAL, SETTINGS_INITIAL } from "./design-validator.fixtures"
+import { validationContextFor } from "./design-generation"
+import { buildImageManifest } from "./image-manifest"
+import { DASHBOARD_INITIAL, DASHBOARD_REFINE, DASHBOARD_REPAIRED, LANDING_INITIAL, LANDING_REFINE, RUN2_DASHBOARD_INITIAL, RUN2_DASHBOARD_REFINE, RUN2_LANDING_INITIAL, RUN2_SETTINGS_INITIAL, RUN3_DASHBOARD_INITIAL, RUN3_LANDING_INITIAL, RUN3_SETTINGS_INITIAL, RUN3_WORKFLOW_SETTINGS, SETTINGS_INITIAL } from "./design-validator.fixtures"
 
 const [landingFixture, dashboardFixture, settingsFixture] = EVAL_FIXTURES
 const [landing, dashboard, settings] = EVAL_FIXTURES.map((fixture) => buildDesignContract(fixture.guide))
@@ -428,5 +430,66 @@ describe("P4c follow-ups", () => {
             expect(bars("h-[calc(100%-2rem)]", "h-full")).toHaveLength(1)
             expect(bars("h-[calc(12rem+8px)]", "h-full")).toEqual([])
         })
+    })
+})
+
+describe("run 3 of the live eval (32c5390): wireframe markers", () => {
+    // The context the generate route gives an initial design from each fixture's wireframe
+    const initialFor = (index: number) => {
+        const fixture = EVAL_FIXTURES[index]
+        const contract = buildDesignContract(fixture.guide)
+        return { contract, context: validationContextFor({ mode: "initial", contract, manifest: buildImageManifest([]), outline: fixture.outline }) }
+    }
+    const markers = (html: string, index: number) => {
+        const { contract, context } = initialFor(index)
+        return ofKind(validate(html, contract, context), "data-node")
+    }
+
+    it("landing: its 9 wireframe ids, written as id= instead of data-node, are an error", () => {
+        const [issue] = markers(RUN3_LANDING_INITIAL, 0)
+        expect(issue).toMatchObject({ severity: "error", count: 9 })
+        expect(issue.message).toBe("Only 0 of the wireframe's 9 items carry their data-node (missing: nav01, logo01, head01, scrib01, btn001, hero01, card01, card02…); 9 are written as id= instead. Put data-node=\"<id>\" on the element built for each outline item.")
+    })
+
+    it("dashboard and settings, which keep theirs, are clean", () => {
+        expect(markers(RUN3_DASHBOARD_INITIAL, 1)).toEqual([])
+        expect(markers(RUN3_SETTINGS_INITIAL, 2)).toEqual([])
+    })
+
+    it("allows up to a quarter dropped, and only checks an initial design that has an outline", () => {
+        const { contract, context } = initialFor(0)
+        const ids = context.outlineNodes!
+        const page = (kept: number) => `<div data-generated-ui>${ids.slice(0, kept).map((id) => `<div data-node="${id}">x</div>`).join("")}</div>`
+        // 9 ids: 7 kept is 22% dropped, 6 kept is 33%
+        expect(ofKind(validate(page(7), contract, context), "data-node")).toEqual([])
+        expect(ofKind(validate(page(6), contract, context), "data-node")).toHaveLength(1)
+        expect(ofKind(validate(page(0), contract, { ...context, mode: "refine" }), "data-node")).toEqual([])
+        expect(ofKind(validate(page(0), contract, { mode: "initial" }), "data-node")).toEqual([])
+    })
+})
+
+describe("form controls", () => {
+    const controls = (body: string) => ofKind(check(card(body)), "control")
+
+    it("warns about browser checkboxes left unstyled, sized or bordered only, as run 3's settings had", () => {
+        const [issue] = controls('<input id="a" type="checkbox"><input id="b" type="checkbox" class="h-5 w-5 rounded c-border c-input-bg">')
+        expect(issue).toMatchObject({ severity: "warning", count: 2 })
+        expect(issue.message).toMatch(/^2 unstyled browser checkboxes .* Draw toggles as switches \(role="switch"/)
+        const { contract, context } = { contract: settings, context: { mode: "initial" as const } }
+        expect(ofKind(validate(RUN3_SETTINGS_INITIAL, contract, context), "control")).toEqual([expect.objectContaining({ severity: "warning", count: 2 })])
+        expect(ofKind(validate(RUN3_WORKFLOW_SETTINGS, contract, context), "control")).toEqual([expect.objectContaining({ count: 3 })])
+    })
+
+    it("passes styled ones: an accent color, appearance-none, a switch, or the hidden peer of one", () => {
+        expect(controls('<input type="checkbox" class="accent-[#0F766E] h-4 w-4">')).toEqual([])
+        expect(controls('<input type="checkbox" class="appearance-none h-4 w-4 rounded border c-border checked:c-primary-bg">')).toEqual([])
+        expect(controls('<button role="switch" aria-checked="true" class="c-primary-bg rounded-full w-10 h-6"><span class="block w-4 h-4 rounded-full c-card-bg"></span></button>')).toEqual([])
+        expect(controls('<input type="checkbox" role="switch">')).toEqual([])
+        expect(controls('<label class="relative inline-flex"><input type="checkbox" class="sr-only peer"><span class="w-10 h-6 rounded-full c-muted-bg peer-checked:c-primary-bg"></span></label>')).toEqual([])
+        expect(controls('<style>.box { accent-color: #0F766E }</style><input type="checkbox" class="box">')).toEqual([])
+    })
+
+    it("is never an error, so it never costs a repair", () => {
+        expect(errors(check(card('<input type="checkbox">'))).filter((issue) => issue.kind === "control")).toEqual([])
     })
 })

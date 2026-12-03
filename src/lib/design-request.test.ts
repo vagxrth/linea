@@ -52,7 +52,7 @@ describe("the system instructions by mode", () => {
     })
 
     it("only let the wireframe decide the structure in initial mode", () => {
-        expect(system.initial).toContain("The wireframe defines the structure")
+        expect(system.initial).toContain("The wireframe defines the regions it draws")
         for (const mode of ["refine", "workflow"] as const) {
             expect(system[mode]).not.toMatch(/wireframe defines/i)
             expect(system[mode]).not.toMatch(/defines all structure/i)
@@ -67,7 +67,7 @@ describe("the system instructions by mode", () => {
         const outlineOnly = designSystemPrompt("initial", { hasWireframe: false })
         expect(outlineOnly).not.toMatch(/first attached image|wireframe image|off the image|black background/i)
         expect(outlineOnly).toContain("No picture of the wireframe is attached: the request's outline, read from the canvas shapes the user drew, is the whole wireframe.")
-        expect(outlineOnly).toContain("The wireframe defines the structure")
+        expect(outlineOnly).toContain("The wireframe defines the regions it draws")
         // The request decides, from its own attachments
         expect(designPrompt({ mode: "initial", contract, manifest, outline, hasWireframe: false }).system).toBe(outlineOnly)
         expect(designPrompt({ mode: "initial", contract, manifest, outline }).system).toBe(system.initial)
@@ -272,7 +272,7 @@ describe("page recipes", () => {
         expect(PAGE_RECIPES.landing).toContain("Never a made-up rating, customer count or quote")
         expect(PAGE_KINDS.every((kind) => PAGE_RECIPES[kind].split("\n").every((line) => line.startsWith("- ")))).toBe(true)
         expect(designRequestText({ mode: "refine", contract, manifest, message: "x", currentHtml: "<div></div>", outline: null, hasWireframe: false })).not.toContain("Page recipe")
-        expect(designSystemPrompt("initial")).toContain("Follow it inside the wireframe's structure: it shapes how each box is filled, and never adds or drops a box.")
+        expect(designSystemPrompt("initial")).toContain("It shapes how each drawn box is filled, never drops one, and may add the sections it names below the drawn region.")
         expect(designSystemPrompt("workflow")).toContain("Follow the request's page recipe for this kind of page.")
     })
 })
@@ -312,5 +312,29 @@ describe("page recipes: telling a dashboard or a landing page from settings", ()
         expect(kind([undefined, "Account settings"], ["checkboxes"], ["input"])).toBe("settings")
         expect(kind([undefined, "Settings"], ["input"])).toBe("generic")
         expect(kind([undefined, "Account settings"], ["toggle"], ["input"], ["sidebar"], ["chart"])).toBe("dashboard")
+    })
+})
+
+describe("the rules run 3 asked for", () => {
+    it("treat a sparse wireframe as the drawn regions, not the whole page, and keep data-node on every item", () => {
+        const system = designSystemPrompt("initial")
+        expect(system).toContain("It isn't a ceiling on the page: where the page recipe asks for sections the wireframe doesn't draw, add them below the drawn region, in the same contract.")
+        expect(system).toContain('carries data-node="<id>" with the item\'s id (the [id] in the outline): the data-node attribute, not id=, on every item')
+        expect(system).not.toContain("add no sections it doesn't show")
+    })
+
+    it("have the landing page add proof, an offer, a closing call to action and a footer when the wireframe lacks them", () => {
+        expect(PAGE_RECIPES.landing).toContain("a proof section (product facts or partner names), an offer or pricing section (what's sold and from what price), a closing call to action that repeats the main button, and a footer")
+    })
+
+    it("have settings group controls into section cards, fill an empty half with a summary card, and draw toggles as switches", () => {
+        expect(PAGE_RECIPES.settings).toContain("never dumped as bare inputs in one box")
+        expect(PAGE_RECIPES.settings).toContain("fill it with a Plan or Account summary card as tall as the form beside it")
+        expect(PAGE_RECIPES.settings).toContain('Toggles are styled switches, never bare browser checkboxes: a pill track with a sliding knob (role="switch" with aria-checked, or an sr-only peer checkbox')
+        expect(PAGE_RECIPES.generic).toContain("In forms, toggles are styled switches")
+    })
+
+    it("give a dashboard a mobile nav when its sidebar hides, and scroll wide tables", () => {
+        expect(PAGE_RECIPES.dashboard).toContain("a sidebar hidden there (hidden md:flex) comes with a compact top bar or a horizontal nav strip (md:hidden) carrying the same links, and wide tables sit in overflow-x-auto")
     })
 })

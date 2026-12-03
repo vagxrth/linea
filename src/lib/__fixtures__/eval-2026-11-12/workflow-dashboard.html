@@ -1,0 +1,176 @@
+<div data-generated-ui class="c-bg c-fg min-h-screen">
+  <style>
+    [data-generated-ui] { font-family: 'Lato', ui-sans-serif, system-ui, sans-serif; }
+    .c-bg { background-color: #EADED3; }
+    .c-fg { color: #343036; }
+    .c-card-bg { background-color: #E3D6C9; }
+    .c-card-fg { color: #343036; }
+    .c-popover-bg { background-color: #E3D6C9; }
+    .c-popover-fg { color: #343036; }
+    .c-primary-bg { background-color: #C58066; }
+    .c-primary-fg { color: #2D292F; }
+    .c-secondary-bg { background-color: #5F9873; }
+    .c-secondary-fg { color: #252525; }
+    .c-muted-bg { background-color: #E0D4C8; }
+    .c-muted-fg { color: #615C5E; }
+    .c-accent-bg { background-color: #E4B77C; }
+    .c-accent-fg { color: #343036; }
+    .c-destructive-bg { background-color: #B3261E; }
+    .c-destructive-fg { color: #FFFFFF; }
+    .c-border { border-color: #CDBFB2; }
+    .c-input-bg { background-color: #E3D6C9; }
+    .c-ring { outline-color: #C58066; --tw-ring-color: #C58066; }
+
+    .t-h1 { font-family: 'Lato', ui-sans-serif, system-ui, sans-serif; font-size: 3rem; font-weight: 700; line-height: 1.15; letter-spacing: -0.02em; }
+    .t-h2 { font-family: 'Lato', ui-sans-serif, system-ui, sans-serif; font-size: 2.25rem; font-weight: 700; line-height: 1.2; letter-spacing: -0.01em; }
+    .t-h3 { font-family: 'Lato', ui-sans-serif, system-ui, sans-serif; font-size: 1.5rem; font-weight: 600; line-height: 1.3; letter-spacing: normal; }
+    .t-body { font-family: 'Lato', ui-sans-serif, system-ui, sans-serif; font-size: 1.0625rem; font-weight: 400; line-height: 1.6; letter-spacing: normal; }
+    .t-small { font-family: 'Lato', ui-sans-serif, system-ui, sans-serif; font-size: 0.875rem; font-weight: 400; line-height: 1.5; letter-spacing: normal; }
+    .t-button { font-family: 'Lato', ui-sans-serif, system-ui, sans-serif; font-size: 1rem; font-weight: 600; line-height: 1.2; letter-spacing: 0.01em; }
+    .t-label { font-family: 'Lato', ui-sans-serif, system-ui, sans-serif; font-size: 0.875rem; font-weight: 500; line-height: 1.4; letter-spacing: normal; }
+
+    @media (max-width: 640px) {
+      .t-h1 { font-size: 2.25rem; }
+      .t-h2 { font-size: 1.6875rem; }
+    }
+  </style>
+
+  <header class="py-4 px-6 c-border border-b">
+    <nav id="nav-dashboard" class="mx-auto max-w-7xl flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <div id="logo01" class="c-primary-bg rounded-full w-8 h-8 flex items-center justify-center c-primary-fg t-label">T</div>
+        <span class="t-button">Terra & Twig Dashboard</span>
+      </div>
+      <div class="flex items-center gap-6">
+        <a href="#" class="t-small c-fg font-semibold">Overview</a>
+        <a href="#" class="t-small c-muted-fg">Inventory</a>
+        <a href="#" class="t-small c-muted-fg">Orders</a>
+        <a href="#" class="t-small c-muted-fg">Settings</a>
+      </div>
+    </nav>
+  </header>
+
+  <main class="mx-auto max-w-7xl p-4 md:p-6 flex flex-col gap-6">
+    <div class="flex flex-col gap-1">
+      <h1 class="t-h2 c-fg">Business Overview</h1>
+      <p class="t-small c-muted-fg">Stock levels, monthly sales figures and recent fulfillment activity.</p>
+    </div>
+
+    <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <article class="c-card-bg c-card-fg p-4 rounded-xl c-border border flex flex-col gap-2">
+        <span class="t-label c-muted-fg">Monthly Revenue</span>
+        <span class="t-h3 c-fg">$12,450</span>
+        <span class="t-small c-muted-fg">+12% vs last month</span>
+      </article>
+      <article class="c-card-bg c-card-fg p-4 rounded-xl c-border border flex flex-col gap-2">
+        <span class="t-label c-muted-fg">Active Orders</span>
+        <span class="t-h3 c-fg">48</span>
+        <span class="t-small c-muted-fg">↓ 3 from last week</span>
+      </article>
+      <article class="c-card-bg c-card-fg p-4 rounded-xl c-border border flex flex-col gap-2">
+        <span class="t-label c-muted-fg">Potted Stock Units</span>
+        <span class="t-h3 c-fg">320</span>
+        <span class="t-small c-muted-fg">+24 restocked today</span>
+      </article>
+      <article class="c-card-bg c-card-fg p-4 rounded-xl c-border border flex flex-col gap-2">
+        <span class="t-label c-muted-fg">Care Guides Distributed</span>
+        <span class="t-h3 c-fg">1,280</span>
+        <span class="t-small c-muted-fg">+8% vs last month</span>
+      </article>
+    </section>
+
+    <section class="c-card-bg c-card-fg p-4 md:p-6 rounded-xl c-border border flex flex-col gap-4">
+      <div class="flex items-center justify-between">
+        <h3 class="t-h3 c-fg">Monthly Sales Volume</h3>
+        <span class="t-small c-muted-fg">Units sold per month</span>
+      </div>
+      <div class="h-48 flex items-end justify-between gap-4 pt-6 px-2 c-border border-b">
+        <div class="flex flex-col items-center h-full justify-end gap-2 flex-1">
+          <span class="t-small c-muted-fg">65</span>
+          <div class="w-full c-primary-bg rounded-t-lg" style="height: 45%;"></div>
+          <span class="t-small c-fg">Jan</span>
+        </div>
+        <div class="flex flex-col items-center h-full justify-end gap-2 flex-1">
+          <span class="t-small c-muted-fg">82</span>
+          <div class="w-full c-primary-bg rounded-t-lg" style="height: 60%;"></div>
+          <span class="t-small c-fg">Feb</span>
+        </div>
+        <div class="flex flex-col items-center h-full justify-end gap-2 flex-1">
+          <span class="t-small c-muted-fg">110</span>
+          <div class="w-full c-primary-bg rounded-t-lg" style="height: 80%;"></div>
+          <span class="t-small c-fg">Mar</span>
+        </div>
+        <div class="flex flex-col items-center h-full justify-end gap-2 flex-1">
+          <span class="t-small c-muted-fg">95</span>
+          <div class="w-full c-primary-bg rounded-t-lg" style="height: 70%;"></div>
+          <span class="t-small c-fg">Apr</span>
+        </div>
+        <div class="flex flex-col items-center h-full justify-end gap-2 flex-1">
+          <span class="t-small c-muted-fg">130</span>
+          <div class="w-full c-primary-bg rounded-t-lg" style="height: 95%;"></div>
+          <span class="t-small c-fg">May</span>
+        </div>
+        <div class="flex flex-col items-center h-full justify-end gap-2 flex-1">
+          <span class="t-small c-muted-fg">120</span>
+          <div class="w-full c-primary-bg rounded-t-lg" style="height: 88%;"></div>
+          <span class="t-small c-fg">Jun</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="c-card-bg c-card-fg p-4 md:p-6 rounded-xl c-border border flex flex-col gap-4">
+      <div class="flex items-center justify-between">
+        <h3 class="t-h3 c-fg">Recent Activity</h3>
+        <span class="t-small c-muted-fg">Latest wholesale and retail orders</span>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse">
+          <thead>
+            <tr class="c-border border-b t-label c-muted-fg">
+              <th class="px-3 py-2 font-medium">Order ID</th>
+              <th class="px-3 py-2 font-medium">Customer</th>
+              <th class="px-3 py-2 font-medium">Items</th>
+              <th class="px-3 py-2 font-medium">Date</th>
+              <th class="px-3 py-2 font-medium">Amount</th>
+              <th class="px-3 py-2 font-medium">Status</th>
+            </tr>
+          </thead>
+          <tbody class="t-small divide-y c-border">
+            <tr class="c-border border-b">
+              <td class="px-3 py-2 font-medium c-fg">#ORD-9021</td>
+              <td class="px-3 py-2 c-fg">Northwind Traders</td>
+              <td class="px-3 py-2 c-muted-fg">12x Snake Plants, Ceramic Pots</td>
+              <td class="px-3 py-2 c-muted-fg">Oct 24, 2023</td>
+              <td class="px-3 py-2 c-fg">$640.00</td>
+              <td class="px-3 py-2"><span class="px-2.5 py-1 rounded-full t-small c-secondary-bg c-secondary-fg">Paid</span></td>
+            </tr>
+            <tr class="c-border border-b">
+              <td class="px-3 py-2 font-medium c-fg">#ORD-9020</td>
+              <td class="px-3 py-2 c-fg">Bluebird Bakery</td>
+              <td class="px-3 py-2 c-muted-fg">4x Brass Watering Tools</td>
+              <td class="px-3 py-2 c-muted-fg">Oct 23, 2023</td>
+              <td class="px-3 py-2 c-fg">$168.00</td>
+              <td class="px-3 py-2"><span class="px-2.5 py-1 rounded-full t-small c-secondary-bg c-secondary-fg">Paid</span></td>
+            </tr>
+            <tr class="c-border border-b">
+              <td class="px-3 py-2 font-medium c-fg">#ORD-9019</td>
+              <td class="px-3 py-2 c-fg">Harbor & Pine</td>
+              <td class="px-3 py-2 c-muted-fg">25x Organic Soil Bags</td>
+              <td class="px-3 py-2 c-muted-fg">Oct 22, 2023</td>
+              <td class="px-3 py-2 c-fg">$450.00</td>
+              <td class="px-3 py-2"><span class="px-2.5 py-1 rounded-full t-small c-accent-bg c-accent-fg">Pending</span></td>
+            </tr>
+            <tr class="c-border border-b">
+              <td class="px-3 py-2 font-medium c-fg">#ORD-9018</td>
+              <td class="px-3 py-2 c-fg">Verdant Workspace</td>
+              <td class="px-3 py-2 c-muted-fg">8x ZZ Plants, Planters</td>
+              <td class="px-3 py-2 c-muted-fg">Oct 21, 2023</td>
+              <td class="px-3 py-2 c-fg">$410.00</td>
+              <td class="px-3 py-2"><span class="px-2.5 py-1 rounded-full t-small c-destructive-bg c-destructive-fg">Failed</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</div>

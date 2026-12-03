@@ -6,7 +6,8 @@ import type { StyleGuide } from "@/redux/api/style-guide"
 import { EVAL_FIXTURES } from "../../scripts/eval-fixtures"
 import { buildDesignContract } from "./design-contract"
 import { DESIGN_MAX_OUTPUT_TOKENS, designPrompt, type DesignRequest } from "./design-request"
-import { DESIGN_STREAM_HEADERS, finalDesign, readDesignStream, REPLACEMENT_MARK } from "./design-stream"
+import { DESIGN_STREAM_HEADERS, finalDesign, readDesignStream, REPLACEMENT_MARK, RESTART_MARK } from "./design-stream"
+import { generateDesign } from "./design-generation"
 import { DASHBOARD_INITIAL, DASHBOARD_REPAIRED } from "./design-validator.fixtures"
 import { validate } from "./design-validator"
 import {
@@ -352,15 +353,71 @@ describe("the check, and its one repair", () => {
         expect(checkLine()).toContain('"repair":"discarded","discarded":"dropped content"')
     })
 
-    it("breaks off a first design that didn't finish, without checking or repairing it", async () => {
+    it("breaks off a first design that didn't finish for a tab that can't restart, without checking or repairing it", async () => {
         charged()
         modelAnswers([inChunks(DASHBOARD_INITIAL).slice(0, 2), "length"])
 
-        const response = await streamDesign({ request: request(), cost: 1, design, attachments: [] })
+        const response = await streamDesign({ request: request({ "X-Linea-Design-Stream": "replace" }), cost: 1, design, attachments: [] })
 
         await expect(response.text()).rejects.toThrow()
         expect(streamText).toHaveBeenCalledTimes(1)
         expect(checkLine()).toBeUndefined()
+    })
+})
+
+describe("a design that stops before it's finished", () => {
+    const contract = buildDesignContract(EVAL_FIXTURES[1].guide)
+    const manifest = buildImageManifest([])
+    const colors = { fill: contract.colors.muted, ink: contract.colors.mutedForeground }
+    const design: DesignRequest = { mode: "initial", contract, manifest, outline: null, hasWireframe: true }
+    const request = () => new Request("http://localhost/api/generate", { method: "POST", headers: DESIGN_STREAM_HEADERS })
+    const repaired = resolveDesignHtml(DASHBOARD_REPAIRED, manifest, colors)
+    const half = inChunks(DASHBOARD_REPAIRED).slice(0, 3)
+    const charged = () => vi.mocked(ConsumeCreditsQuery).mockResolvedValue({ ok: true, balance: 3 } as Awaited<ReturnType<typeof ConsumeCreditsQuery>>)
+    const designLines = () => vi.mocked(console.info).mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith("[design] "))
+
+    it("is tried once more in the same response, for one credit, and the client keeps only the second", async () => {
+        charged()
+        modelAnswers([half, "unknown"], [inChunks(DASHBOARD_REPAIRED), "stop"])
+
+        const response = await streamDesign({ request: request(), cost: 1, design, attachments: [] })
+        const text = await response.text()
+
+        expect(text).toBe(`${resolveDesignHtml(half.join(""), manifest, colors)}${RESTART_MARK}${repaired}`)
+        expect(await readDesignStream(new Response(text))).toBe(repaired)
+        expect(streamText).toHaveBeenCalledTimes(2)
+        expect(ConsumeCreditsQuery).toHaveBeenCalledTimes(1)
+        expect(designLines()).toEqual([
+            expect.stringContaining('{"mode":"initial","attempt":1,"finishReason":"unknown"'),
+            expect.stringContaining('{"mode":"initial","attempt":2,"retry":true,"finishReason":"stop"'),
+        ])
+    })
+
+    it("is retried when it says it finished but came back cut off, missing its closing tags", async () => {
+        charged()
+        modelAnswers([half, "stop"], [inChunks(DASHBOARD_REPAIRED), "stop"])
+
+        const text = await (await streamDesign({ request: request(), cost: 1, design, attachments: [] })).text()
+
+        expect(finalDesign(text)).toBe(repaired)
+        expect(streamText).toHaveBeenCalledTimes(2)
+    })
+
+    it("breaks off when the retry stops early too: never a third try", async () => {
+        charged()
+        modelAnswers([half, "length"], [half, "length"])
+
+        const response = await streamDesign({ request: request(), cost: 1, design, attachments: [] })
+
+        await expect(response.text()).rejects.toThrow()
+        expect(streamText).toHaveBeenCalledTimes(2)
+    })
+
+    it("isn't retried when the caller has no call to spare", async () => {
+        modelAnswers([half, "length"])
+        const generator = generateDesign({ model: { modelId: "gemini-2.5-flash" } as never, design, attachments: [], repair: true, retry: true, canCall: () => false })
+        await expect((async () => { for await (const chunk of generator) void chunk })()).rejects.toThrow(IncompleteDesignError)
+        expect(streamText).toHaveBeenCalledTimes(1)
     })
 })
 

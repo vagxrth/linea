@@ -3,7 +3,7 @@ import { livePlan, repairOutcome } from "../../scripts/eval-generation"
 import { validate, type Issue } from "./design-validator"
 import { buildDesignContract } from "./design-contract"
 import { keepsContent, MIN_REPAIR_LENGTH, validationContextFor, withCarriedProblems } from "./design-generation"
-import { DASHBOARD_INITIAL, DASHBOARD_REPAIRED } from "./design-validator.fixtures"
+import { DASHBOARD_INITIAL, DASHBOARD_REPAIRED, RUN3_LANDING_INITIAL } from "./design-validator.fixtures"
 import { EVAL_FIXTURES } from "../../scripts/eval-fixtures"
 import { buildImageManifest } from "./image-manifest"
 import { OUTLINE_VERSION, type FrameOutline } from "./wireframe-outline"
@@ -26,7 +26,7 @@ const outline: FrameOutline = {
 describe("validationContextFor", () => {
     it("gives an initial design the wireframe's own words, and the frame's width", () => {
         const context = validationContextFor({ mode: "initial", contract, manifest, outline, hasWireframe: true })
-        expect(context).toEqual({ mode: "initial", suppliedText: "Explore the menu\nDr. Maria Lopez", width: 940 })
+        expect(context).toEqual({ mode: "initial", suppliedText: "Explore the menu\nDr. Maria Lopez", width: 940, outlineNodes: ["h", "c", "t"] })
         // A phone-sized wireframe still makes a frame 400px wide
         expect(validationContextFor({ mode: "initial", contract, manifest, outline: { ...outline, frame: { ...outline.frame, width: 320 } } }).width).toBe(400)
         expect(validationContextFor({ mode: "initial", contract, manifest, outline: null, legacyOutline: "headline: Fresh plants" }).suppliedText).toBe("headline: Fresh plants")
@@ -116,8 +116,28 @@ describe("the eval's outcomes", () => {
     })
 
     it("plans initial, workflow and refine designs within the cap", () => {
-        expect(livePlan(3, 1, 9)).toBe("Planned: 9 designs (9 a run × 1 run: initial, then workflow, then refine), one model call each or 2 with a repair: 9 to 18 calls. Cap: 9, so at most 9 calls are made; designs past the cap are skipped, and a repair that wouldn't fit isn't made.")
-        expect(livePlan(3, 1, 30)).toBe("Planned: 9 designs (9 a run × 1 run: initial, then workflow, then refine), one model call each or 2 with a repair: 9 to 18 calls. Cap: 30, so at most 18 calls are made.")
+        expect(livePlan(3, 1, 9)).toBe("Planned: 9 designs (9 a run × 1 run: initial, then workflow, then refine), one model call each, plus one for a retry and one for a repair: 9 to 27 calls. Cap: 9, so at most 9 calls are made; designs past the cap are skipped, and a retry or repair that wouldn't fit isn't made.")
+        expect(livePlan(3, 1, 30)).toBe("Planned: 9 designs (9 a run × 1 run: initial, then workflow, then refine), one model call each, plus one for a retry and one for a repair: 9 to 27 calls. Cap: 30, so at most 27 calls are made.")
         expect(livePlan(3, 2, 30)).toContain("18 designs (9 a run × 2 runs")
+    })
+})
+
+describe("keepsContent, on run 3's landing", () => {
+    // Its 9 outline ids written as id="nav01" and so on; a repair moves each to data-node
+    const ids = ["nav01", "logo01", "head01", "scrib01", "btn001", "hero01", "card01", "card02", "card03"]
+    const moved = ids.reduce((page, id) => page.replace(`id="${id}"`, `data-node="${id}"`), RUN3_LANDING_INITIAL)
+
+    it("keeps a repair that moves the outline ids from id= to data-node", () => {
+        expect(ids.every((id) => RUN3_LANDING_INITIAL.includes(`id="${id}"`) && moved.includes(`data-node="${id}"`) && !moved.includes(`id="${id}"`))).toBe(true)
+        expect(keepsContent(moved, RUN3_LANDING_INITIAL)).toBe(true)
+    })
+
+    it("still drops one that loses an id it didn't move to data-node, or a data-node it had", () => {
+        // An id with no data-node for it is simply gone
+        expect(keepsContent(moved.replace('data-node="card03"', ""), RUN3_LANDING_INITIAL)).toBe(false)
+        expect(keepsContent(RUN3_LANDING_INITIAL.replace('id="card03"', 'id="card-3"'), RUN3_LANDING_INITIAL)).toBe(false)
+        // A page that already had data-node="card03" can't lose it, even with an id= in its place
+        const withNode = moved
+        expect(keepsContent(withNode.replace('data-node="card03"', 'id="card03"'), withNode)).toBe(false)
     })
 })

@@ -1,0 +1,140 @@
+<div data-generated-ui>
+<style>
+[data-generated-ui] {
+  font-family: 'Work Sans', ui-sans-serif, system-ui, sans-serif;
+}
+.c-bg { background-color: #FBFAF7; }
+.c-fg { color: #1D1D1F; }
+.c-card-bg { background-color: #FBFAF7; }
+.c-card-fg { color: #1D1D1F; }
+.c-popover-bg { background-color: #FBFAF7; }
+.c-popover-fg { color: #1D1D1F; }
+.c-primary-bg { background-color: #4F6F52; }
+.c-primary-fg { color: #FFFFFF; }
+.c-secondary-bg { background-color: #E7E5E0; }
+.c-secondary-fg { color: #3A3A3C; }
+.c-muted-bg { background-color: #EEEDEA; }
+.c-muted-fg { color: #6B6A6B; }
+.c-accent-bg { background-color: #C9A27E; }
+.c-accent-fg { color: #403E3C; }
+.c-destructive-bg { background-color: #A3412D; }
+.c-destructive-fg { color: #FFFFFF; }
+.c-border { border-color: #DAD9D7; }
+.c-input-bg { background-color: #DAD9D7; }
+.c-ring { outline-color: #4F6F52; --tw-ring-color: #4F6F52; }
+
+.t-h1 {
+  font-family: 'Source Serif 4', ui-serif, Georgia, serif;
+  font-size: 2rem;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: normal;
+}
+.t-h2 {
+  font-family: 'Source Serif 4', ui-serif, Georgia, serif;
+  font-size: 1.875rem;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: normal;
+}
+.t-h3 {
+  font-family: 'Source Serif 4', ui-serif, Georgia, serif;
+  font-size: 1.5rem;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: normal;
+}
+.t-body {
+  font-family: 'Work Sans', ui-sans-serif, system-ui, sans-serif;
+  font-size: 1rem;
+  font-weight: 400;
+  line-height: 1.55;
+  letter-spacing: normal;
+}
+.t-small {
+  font-family: 'Work Sans', ui-sans-serif, system-ui, sans-serif;
+  font-size: 0.875rem;
+  font-weight: 400;
+  line-height: 1.4;
+  letter-spacing: normal;
+}
+.t-button {
+  font-family: 'Work Sans', ui-sans-serif, system-ui, sans-serif;
+  font-size: 1rem;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: normal;
+}
+.t-label {
+  font-family: 'Work Sans', ui-sans-serif, system-ui, sans-serif;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: normal;
+}
+
+@media (max-width: 640px) {
+  .t-h1 { font-size: 1.5rem; }
+  .t-h2 { font-size: 1.4rem; }
+}
+</style>
+
+<div class="c-bg c-fg min-h-screen px-4 py-8 md:px-8">
+  <div class="mx-auto max-w-7xl">
+    <header class="mb-8">
+      <h1 data-node="ttl001" class="t-h1 c-fg">Account settings</h1>
+    </header>
+
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-8">
+      <main class="lg:col-span-7">
+        <form data-node="form01" class="c-card-bg c-card-fg border c-border rounded-xl p-6 md:p-8 shadow-sm">
+          <div class="mb-5">
+            <label data-node="lbl-n" for="input-name" class="t-label c-fg block mb-2">Name</label>
+            <input data-node="inp-n" id="input-name" type="text" value="Northwind Studio" class="w-full h-10 px-3 rounded-lg c-input-bg c-fg c-border border t-body c-ring focus:outline-none focus:ring-2" />
+          </div>
+
+          <div class="mb-6">
+            <label data-node="lbl-e" for="input-email" class="t-label c-fg block mb-2">Email</label>
+            <input data-node="inp-e" id="input-email" type="email" value="studio@northwind.co" class="w-full h-10 px-3 rounded-lg c-input-bg c-fg c-border border t-body c-ring focus:outline-none focus:ring-2" />
+          </div>
+
+          <div class="space-y-4 mb-8 border-t c-border pt-6">
+            <div class="flex items-center gap-3">
+              <input data-node="tgl-1" id="toggle-email-ready" type="checkbox" checked class="h-5 w-5 rounded c-border c-input-bg c-ring focus:ring-2" />
+              <label data-node="tgl-1t" for="toggle-email-ready" class="t-body c-fg cursor-pointer">Email me when a design is ready</label>
+            </div>
+
+            <div class="flex items-center gap-3">
+              <input data-node="tgl-2" id="toggle-weekly-summary" type="checkbox" class="h-5 w-5 rounded c-border c-input-bg c-ring focus:ring-2" />
+              <label data-node="tgl-2t" for="toggle-weekly-summary" class="t-body c-fg cursor-pointer">Weekly summary</label>
+            </div>
+          </div>
+
+          <div>
+            <button data-node="save01" type="button" class="c-primary-bg c-primary-fg rounded-lg h-10 px-6 t-button flex items-center justify-center c-ring focus:outline-none focus:ring-2">
+              <span data-node="save-t">Save changes</span>
+            </button>
+          </div>
+        </form>
+      </main>
+
+      <aside class="lg:col-span-5">
+        <div data-node="plan01" class="c-card-bg c-card-fg border c-border rounded-xl p-6 md:p-8 shadow-sm">
+          <h3 data-node="plan-t" class="t-h3 c-card-fg mb-3">Plan: Free</h3>
+          <p class="t-small c-muted-fg mb-6">Standard tier access for individual creators and small workspace trials.</p>
+          
+          <ul class="t-body c-card-fg space-y-2 mb-8">
+            <li class="flex items-center gap-2"><span>•</span> Single workspace</li>
+            <li class="flex items-center gap-2"><span>•</span> 5 active projects</li>
+            <li class="flex items-center gap-2"><span>•</span> Standard support</li>
+          </ul>
+
+          <button data-node="upgr01" type="button" class="w-full c-secondary-bg c-secondary-fg rounded-lg h-10 px-6 t-button flex items-center justify-center c-ring focus:outline-none focus:ring-2">
+            Upgrade plan
+          </button>
+        </div>
+      </aside>
+    </div>
+  </div>
+</div>
+</div>

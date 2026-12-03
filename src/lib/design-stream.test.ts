@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { acceptsReplacement, DESIGN_STREAM_HEADERS, finalDesign, readDesignStream, REPLACEMENT_MARK } from "./design-stream"
+import { acceptsReplacement, acceptsRestart, DESIGN_STREAM_HEADERS, finalDesign, readDesignStream, REPLACEMENT_MARK, RESTART_MARK } from "./design-stream"
 
 const encoder = new TextEncoder()
 
@@ -79,5 +79,28 @@ describe("acceptsReplacement", () => {
     it("is true only for a client that says it reads replacements", () => {
         expect(acceptsReplacement(new Request("http://localhost/api/generate", { headers: DESIGN_STREAM_HEADERS }))).toBe(true)
         expect(acceptsReplacement(new Request("http://localhost/api/generate"))).toBe(false)
+    })
+})
+
+describe("a restart", () => {
+    const half = '<div data-generated-ui><p class="t-body">Pla'
+    const whole = '<div data-generated-ui><p class="t-body">Plants</p></div>'
+
+    it("drops the design that stopped early and shows the new one from scratch", async () => {
+        const progress = vi.fn()
+        const html = await readDesignStream(response([encoder.encode(half), encoder.encode(`${RESTART_MARK}${whole.slice(0, 20)}`), encoder.encode(whole.slice(20))]), progress)
+        expect(html).toBe(whole)
+        expect(progress.mock.calls.map(([markup]) => markup)).toEqual([half, whole.slice(0, 20), whole])
+        expect(finalDesign(`${half}${RESTART_MARK}${whole}`)).toBe(whole)
+    })
+
+    it("still rejects when the connection breaks during the retry", async () => {
+        await expect(readDesignStream(response([encoder.encode(`${half}${RESTART_MARK}<div`)], new Error("dropped")))).rejects.toThrow("dropped")
+    })
+
+    it("is offered only to a client that says it reads one", () => {
+        expect(acceptsRestart(new Request("http://localhost", { headers: DESIGN_STREAM_HEADERS }))).toBe(true)
+        expect(acceptsRestart(new Request("http://localhost", { headers: { "X-Linea-Design-Stream": "replace" } }))).toBe(false)
+        expect(acceptsReplacement(new Request("http://localhost", { headers: { "X-Linea-Design-Stream": "replace" } }))).toBe(true)
     })
 })

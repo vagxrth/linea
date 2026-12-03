@@ -7,14 +7,28 @@
 // U+001E, the record separator: never in a design, and one character, so no chunk can split it
 export const REPLACEMENT_MARK = "\u001e"
 
+// U+001F, the unit separator: the design so far stopped before it was finished, and a new one starts
+// after the mark. Unlike REPLACEMENT_MARK, nothing before it is whole.
+export const RESTART_MARK = "\u001f"
+
 export const DESIGN_STREAM_HEADER = "X-Linea-Design-Stream"
-export const DESIGN_STREAM_HEADERS = { [DESIGN_STREAM_HEADER]: "replace" } as const
+// What this client reads: replacements, and restarts. A tab from before restarts sends "replace" alone.
+export const DESIGN_STREAM_HEADERS = { [DESIGN_STREAM_HEADER]: "replace restart" } as const
+
+const streamFeatures = (request: Request) => (request.headers.get(DESIGN_STREAM_HEADER) ?? "").split(/[\s,]+/)
 
 // Whether the client that sent `request` reads replacements
-export const acceptsReplacement = (request: Request) => request.headers.get(DESIGN_STREAM_HEADER) === "replace"
+export const acceptsReplacement = (request: Request) => streamFeatures(request).includes("replace")
+
+// Whether it reads a restart, so a design that stopped early can be tried once more in the same response
+export const acceptsRestart = (request: Request) => streamFeatures(request).includes("restart")
+
+// The text after the last restart: what's left of a response once a design that stopped early is dropped
+const afterRestart = (text: string) => text.slice(text.lastIndexOf(RESTART_MARK) + 1)
 
 // The design a whole response holds: the replacement when one came, else the design before the mark
-export const finalDesign = (text: string) => {
+export const finalDesign = (whole: string) => {
+    const text = afterRestart(whole)
     const mark = text.indexOf(REPLACEMENT_MARK)
     if (mark === -1) return text
     const replacement = text.slice(mark + 1)
@@ -29,7 +43,8 @@ export const finalDesign = (text: string) => {
 //
 // onProgress gets the HTML so far as it arrives, for showing a new design while it's written. After
 // the mark it isn't called again: the design on screen stays until the replacement, if any, is whole.
-// onRepairing is called when the mark arrives, while the server works on a repaired version.
+// onRepairing is called when the mark arrives, while the server works on a repaired version. A restart
+// mark drops what came before it, which stopped early, and the design after it shows from scratch.
 export const readDesignStream = async (
     response: Response,
     onProgress?: (html: string) => void,
@@ -49,6 +64,8 @@ export const readDesignStream = async (
                 break
             }
             text += decoder.decode(value, { stream: true })
+            // A design that stopped early is dropped, and the one after the restart shows in its place
+            if (text.includes(RESTART_MARK)) text = afterRestart(text)
             if (!marked && text.includes(REPLACEMENT_MARK)) {
                 marked = true
                 onProgress?.(text.slice(0, text.indexOf(REPLACEMENT_MARK)))
