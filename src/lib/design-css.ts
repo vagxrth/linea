@@ -3,7 +3,7 @@ import type { compile } from "tailwindcss"
 type DesignCompiler = Awaited<ReturnType<typeof compile>>
 
 // Same Tailwind setup as globals.css, minus the base styles, which the design frame already has from the app
-const INPUT = `@layer theme, base, components, utilities;
+export const DESIGN_TAILWIND_INPUT = `@layer theme, base, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
 @import "tw-animate-css";
@@ -29,7 +29,7 @@ const loadStylesheets = () => {
 // class, so each design gets CSS compiled for exactly the classes it uses.
 export const createDesignCompiler = async (): Promise<DesignCompiler> => {
     const [{ compile }, sheets] = await Promise.all([import("tailwindcss"), loadStylesheets()])
-    return compile(INPUT, {
+    return compile(DESIGN_TAILWIND_INPUT, {
         loadStylesheet: async (id, base) => {
             if (!(id in sheets)) throw new Error(`Unknown design stylesheet: ${id}`)
             return { path: id, base, content: sheets[id] }

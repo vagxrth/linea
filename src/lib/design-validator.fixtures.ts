@@ -39,8 +39,9 @@ export const DASHBOARD_REPAIRED = edited(DASHBOARD_INITIAL, [
     ["Eve Adams", "Retail customer"],
     ['<p class="t-body c-muted-fg">Placeholder for a detailed sales chart.</p>', `<div class="flex items-end gap-3 h-48 w-full">${bar("Mon", 45)}${bar("Tue", 62)}${bar("Wed", 54)}${bar("Thu", 80)}${bar("Fri", 100)}</div>`],
     [/<svg[\s\S]*?<\/svg>/, '<span aria-hidden="true">⌕</span>'],
-    // Variants on contract classes do nothing; the contract's variables work
-    ["hover:c-secondary-bg hover:c-secondary-fg", "hover:bg-[var(--c-secondary)] hover:text-[var(--c-secondary-foreground)]"],
+    // Variants on contract classes do nothing; the contract's variables work, marked important and declared
+    ["hover:c-secondary-bg hover:c-secondary-fg", "hover:!bg-[var(--c-secondary)] hover:!text-[var(--c-secondary-foreground)]"],
+    ["</style>", "    [data-generated-ui] { --c-secondary: #E2E8F0; --c-secondary-foreground: #0F172A }\n  </style>"],
 ])
 
 // Run 2 of the live eval, on 027f276 (2026-11-09), as it came back: the kept designs, and as .first the

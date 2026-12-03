@@ -349,9 +349,10 @@ describe("the rules run 4 asked for", () => {
             const system = designSystemPrompt(mode)
             expect(system, mode).toContain("plus a variable for each of contract.colors, named --c- and the role in kebab-case: --c-background, --c-foreground")
             expect(system, mode).toContain("Tailwind's variants (hover:, focus:, active:, checked:, peer-checked:, group-hover:, md: and the rest) never work on the .c-* classes")
-            expect(system, mode).toContain("peer-checked:bg-[var(--c-primary)], hover:text-[var(--c-primary-foreground)]")
+            expect(system, mode).toContain("marked important with a leading !: peer-checked:!bg-[var(--c-primary)], hover:!text-[var(--c-primary-foreground)]")
+            expect(system, mode).toContain("The ! is needed: Tailwind's classes sit in a layer, so without it the element's own .c-* color (its c-muted-bg) always wins.")
         }
-        expect(PAGE_RECIPES.settings).toContain("whose track turns on with peer-checked:bg-[var(--c-primary)], never peer-checked:c-primary-bg")
+        expect(PAGE_RECIPES.settings).toContain("whose track turns on with peer-checked:!bg-[var(--c-primary)], the ! included, never peer-checked:c-primary-bg")
     })
 
     it("ask settings for two or more titled sections, and a landing page for a concrete proof band", () => {

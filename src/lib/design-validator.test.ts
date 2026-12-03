@@ -496,26 +496,42 @@ describe("form controls", () => {
 })
 
 describe("run 4 of the live eval (0f81aac): variants on contract classes", () => {
-    it("settings: its switches' peer-checked:c-primary-bg is an error, with the variable to use instead", () => {
+    const declare = (html: string) => html.replace("</style>", "[data-generated-ui] { --c-primary: #4F6F52 }\n</style>")
+
+    it("settings: its switches' peer-checked:c-primary-bg is an error, with what to use instead", () => {
         const [issue, ...others] = ofKind(validate(RUN4_SETTINGS_INITIAL, settings, { mode: "initial" }), "contract-variant")
         expect(others).toEqual([])
         expect(issue).toMatchObject({ severity: "error", count: 2, key: "contract-variant|peer-checked:c-primary-bg" })
-        expect(issue.message).toBe('peer-checked:c-primary-bg (2 places) (in [data-node="tgl-1"], [data-node="tgl-2"]) does nothing: Tailwind doesn\'t know the .c-* classes, so its peer-checked: variant never applies. Use peer-checked:bg-[var(--c-primary)] instead.')
+        expect(issue.message).toBe('peer-checked:c-primary-bg (2 places) (in [data-node="tgl-1"], [data-node="tgl-2"]) does nothing: Tailwind doesn\'t know the .c-* classes, so its peer-checked: variant never applies. Use peer-checked:!bg-[var(--c-primary)] instead, the ! included, and declare its variable on [data-generated-ui].')
     })
 
-    it("passes the same switches with the contract's variable, and the landing that has none", () => {
-        const fixed = RUN4_SETTINGS_INITIAL.replaceAll("peer-checked:c-primary-bg", "peer-checked:bg-[var(--c-primary)]")
-        expect(ofKind(validate(fixed, settings, { mode: "initial" }), "contract-variant")).toEqual([])
+    it("passes the fix that paints (! and the variable declared), and the landing that has none", () => {
+        const fixed = declare(RUN4_SETTINGS_INITIAL.replaceAll("peer-checked:c-primary-bg", "peer-checked:!bg-[var(--c-primary)]"))
+        expect(validate(fixed, settings, { mode: "initial" }).filter((issue) => issue.kind.startsWith("contract-"))).toEqual([])
         expect(ofKind(validate(RUN4_LANDING_INITIAL, landing, { mode: "initial" }), "contract-variant")).toEqual([])
     })
 
-    it("names the variable for each kind of contract class, and leaves a variant the page defines itself", () => {
+    it("errors on the fix without !, which loses to the track's own c-muted-bg", () => {
+        const [issue] = ofKind(validate(declare(RUN4_SETTINGS_INITIAL.replaceAll("peer-checked:c-primary-bg", "peer-checked:bg-[var(--c-primary)]")), settings, { mode: "initial" }), "contract-variant")
+        expect(issue.message).toBe('peer-checked:bg-[var(--c-primary)] (2 places) (in [data-node="tgl-1"], [data-node="tgl-2"]) never shows: the element\'s own c-muted-bg wins over it, since Tailwind\'s classes sit in a layer. Use peer-checked:!bg-[var(--c-primary)] instead, the ! included.')
+    })
+
+    it("errors on a class-only repair that never declares the variable, with the declaration to add", () => {
+        const classOnly = RUN4_SETTINGS_INITIAL.replaceAll("peer-checked:c-primary-bg", "peer-checked:!bg-[var(--c-primary)]")
+        const [issue] = ofKind(validate(classOnly, settings, { mode: "initial" }), "contract-variable")
+        expect(issue).toMatchObject({ severity: "error", key: "contract-variable|--c-primary" })
+        expect(issue.message).toBe("The page uses var(--c-primary) but its <style> never declares it, so it paints nothing. Add [data-generated-ui] { --c-primary: #4F6F52 } to the <style> block.")
+    })
+
+    it("names the class to use for each kind of contract class, and leaves a variant the page defines itself", () => {
         const message = (name: string) => ofKind(check(card(`<p class="${name}">A</p>`)), "contract-variant")[0]?.message ?? null
-        expect(message("hover:c-secondary-fg")).toContain("Use hover:text-[var(--c-secondary-foreground)] instead.")
-        expect(message("group-hover:c-bg")).toContain("Use group-hover:bg-[var(--c-background)] instead.")
-        expect(message("focus:c-border")).toContain("Use focus:border-[var(--c-border)] instead.")
-        expect(message("md:c-card-bg")).toContain("Use md:bg-[var(--c-card)] instead.")
-        expect(message("c-primary-bg hover:bg-[var(--c-primary)]")).toBeNull()
+        expect(message("hover:c-secondary-fg")).toContain("Use hover:!text-[var(--c-secondary-foreground)] instead")
+        expect(message("group-hover:c-bg")).toContain("Use group-hover:!bg-[var(--c-background)] instead")
+        expect(message("focus:c-border")).toContain("Use focus:!border-[var(--c-border)] instead")
+        expect(message("md:c-card-bg")).toContain("Use md:!bg-[var(--c-card)] instead")
+        // Without a .c-* class of its own to lose to, the plain form is fine
+        expect(message("hover:bg-[var(--c-primary)]")).toBeNull()
+        expect(message("c-primary-bg hover:!bg-[var(--c-primary)]")).toBeNull()
         expect(ofKind(check(card('<style>.peer:checked ~ .peer-checked\\:c-primary-bg { background-color: #0F766E }</style><input type="checkbox" class="peer sr-only"><span class="peer-checked:c-primary-bg">A</span>')), "contract-variant")).toEqual([])
     })
 })

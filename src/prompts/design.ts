@@ -59,7 +59,7 @@ Start the <style> block with these rules, each under [data-generated-ui] and wit
 
 Color:
 - Color only through the .c-* classes. Never Tailwind color utilities (bg-blue-500, text-gray-700) or arbitrary colors (bg-[#...], text-[#...]).
-- Tailwind's variants (hover:, focus:, active:, checked:, peer-checked:, group-hover:, md: and the rest) never work on the .c-* classes: Tailwind doesn't know them, so peer-checked:c-primary-bg does nothing and an "on" switch stays pale. For a color that changes with a state or a screen size, use the contract's variable in an arbitrary value: peer-checked:bg-[var(--c-primary)], hover:text-[var(--c-primary-foreground)], md:border-[var(--c-border)].
+- Tailwind's variants (hover:, focus:, active:, checked:, peer-checked:, group-hover:, md: and the rest) never work on the .c-* classes: Tailwind doesn't know them, so peer-checked:c-primary-bg does nothing and an "on" switch stays pale. For a color that changes with a state or a screen size, use the contract's variable in an arbitrary value, marked important with a leading !: peer-checked:!bg-[var(--c-primary)], hover:!text-[var(--c-primary-foreground)], md:!border-[var(--c-border)]. The ! is needed: Tailwind's classes sit in a layer, so without it the element's own .c-* color (its c-muted-bg) always wins. The variable must be declared on [data-generated-ui], as above.
 - Text sits only on its own surface: c-fg on c-bg, c-card-fg on c-card-bg, c-primary-fg on c-primary-bg, and so on. contract.colors already meets WCAG AA for each pair (contract.contrast lists any color it corrected); mixing pairs can break that.
 
 Type (the style guide always wins):
@@ -196,11 +196,11 @@ export const PAGE_RECIPES: Record<PageKind, string> = {
 - One save action: a sticky bar at the bottom, or a save button at the end of each section.
 - The plan card shows the current plan, 2-3 things it includes, and the upgrade button.
 - No empty half-screen: a single max-w-3xl column, or a 2-column grid whose columns have balanced heights. If the wireframe leaves half the width empty, fill it with a Plan or Account summary card as tall as the form beside it.
-- Toggles are styled switches, never bare browser checkboxes: a pill track with a sliding knob (role="switch" with aria-checked, or an sr-only peer checkbox whose track turns on with peer-checked:bg-[var(--c-primary)], never peer-checked:c-primary-bg). Checkboxes and radios that stay take accent-[contract primary] and a c-border outline.`,
+- Toggles are styled switches, never bare browser checkboxes: a pill track with a sliding knob (role="switch" with aria-checked, or an sr-only peer checkbox whose track turns on with peer-checked:!bg-[var(--c-primary)], the ! included, never peer-checked:c-primary-bg). Checkboxes and radios that stay take accent-[contract primary] and a c-border outline.`,
     profile: `- A header card: initials in a circle, the account's business or team name, its role and one fact (member since, plan).
 - Detail rows as label and value pairs (email at the brand's domain, location, time zone), with an edit action.
 - Recent activity as a short list with dates, varied entries, no person's names.`,
     generic: `- The first heading says what the page is for. Related things sit together in titled sections; no filler sections.
 - Real, varied sample values wherever data shows; no numbered stand-ins ("Item 1", "Item 2").
-- In forms, toggles are styled switches, never bare browser checkboxes: a pill track with a sliding knob (role="switch" with aria-checked, or an sr-only peer checkbox whose track turns on with peer-checked:bg-[var(--c-primary)], never peer-checked:c-primary-bg). Checkboxes and radios that stay take accent-[contract primary] and a c-border outline.`,
+- In forms, toggles are styled switches, never bare browser checkboxes: a pill track with a sliding knob (role="switch" with aria-checked, or an sr-only peer checkbox whose track turns on with peer-checked:!bg-[var(--c-primary)], the ! included, never peer-checked:c-primary-bg). Checkboxes and radios that stay take accent-[contract primary] and a c-border outline.`,
 }
