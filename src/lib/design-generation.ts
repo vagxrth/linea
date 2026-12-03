@@ -165,7 +165,9 @@ export const keepsContent = (repaired: string, first: string) => {
     if (!after.startsWith("<") || !after.endsWith(">") || (wrapped(before) && !wrapped(after))) return false
     if (after.length < before.length * MIN_REPAIR_LENGTH) return false
     const kept = landmarks(after)
-    return [...landmarks(before)].every((landmark) => kept.has(landmark))
+    // An outline id the first design wrote as id= is kept when the repair moves it to data-node, as
+    // the data-node check asks: the mistaken id= doesn't have to stay
+    return [...landmarks(before)].every((landmark) => kept.has(landmark) || (landmark.startsWith("id=") && kept.has(`data-node=${landmark.slice(3)}`)))
 }
 
 // The check's issues, or null when it threw: then there's no repair and the first design stands

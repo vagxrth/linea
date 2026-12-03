@@ -37,7 +37,7 @@ import {
     WORKFLOW_PAGE_TYPES,
     type DesignRequest,
 } from "@/lib/design-request"
-import { finalDesign, REPLACEMENT_MARK } from "@/lib/design-stream"
+import { finalDesign, REPLACEMENT_MARK, RESTART_MARK } from "@/lib/design-stream"
 import { errorCount, issueSummary, type Issue } from "@/lib/design-validator"
 import { buildImageManifest, designHtmlForPrompt, type ImageManifest } from "@/lib/image-manifest"
 import { outlineImageSlots, truncateOutline } from "@/lib/wireframe-outline"
@@ -223,7 +223,8 @@ const live = async (prepared: Prepared[], out: string | null, repeat: number, ca
             outcomes.push({ design: label, route, run: number, calls: attempts.length, errorsBefore: null, errorsAfter: null, repair: "incomplete" })
             return null
         }
-        const first = text.split(REPLACEMENT_MARK)[0]
+        // The first whole design: after a restart, the retry's, not the attempt that stopped early glued to it
+        const first = text.slice(text.lastIndexOf(RESTART_MARK) + 1).split(REPLACEMENT_MARK)[0]
         const html = finalDesign(text)
         writeFileSync(path.join(directory, `${name}.html`), html)
         if (html !== first) writeFileSync(path.join(directory, `${name}.first.html`), first)
