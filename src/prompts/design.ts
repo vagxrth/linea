@@ -113,11 +113,11 @@ const MODES: Record<GenerationMode, (hasWireframe: boolean) => string> = {
         return `## Mode: initial design, built from the wireframe
 ${picture.opening}
 - A label ("navbar", "card", "hero image") names the component to build and never appears as text. Outline items marked copy are the user's own words: show them exactly as written.
-- The wireframe defines the structure: build every box once, at its position and in its order, and add no sections it doesn't show.
+- The wireframe defines the regions it draws: build every box once, at its position and in its order, and don't add anything inside those regions. It isn't a ceiling on the page: where the page recipe asks for sections the wireframe doesn't draw, add them below the drawn region, in the same contract.
 - "row of N side by side": exactly N items in one row on wide screens, stacking only on narrow ones. "N columns side by side": N columns next to each other, each holding its items top to bottom (a hero's text beside its image), stacking only on narrow ones.
 - Text outside any box is a heading or copy at that spot; scribbles and short lines stand for lines of text. Positions place things but don't size text: a "headline" is the section's main heading at the contract's h1 or h2 size, however small it was drawn.
-- The element built for each outline item carries data-node with the item's id (the [id] in the outline), so later changes can find it.
-- The request's page recipe says how this kind of page is built well. Follow it inside the wireframe's structure: it shapes how each box is filled, and never adds or drops a box.
+- The element built for each outline item carries data-node="<id>" with the item's id (the [id] in the outline): the data-node attribute, not id=, on every item, so later changes can find it. A page that drops them can't be refined in place.
+- The request's page recipe says how this kind of page is built well. It shapes how each drawn box is filled, never drops one, and may add the sections it names below the drawn region.
 - ${picture.incomplete}
 - What labels mean: "navbar" or "nav" → a <nav> with links; "hero" → the page's opening section; "image", or a crossed box → an image slot; "button" or "cta" → a button; "card" → an article with what's drawn inside it; "sidebar" → side navigation or a panel; "form" or "input" → form controls; numbers written in a box → a figure display showing those numbers.`
     },
@@ -184,18 +184,22 @@ export const PAGE_KINDS: PageKind[] = ["landing", "dashboard", "settings", "prof
 export const PAGE_RECIPES: Record<PageKind, string> = {
     landing: `- The hero makes one specific claim (what it is, for whom) and backs it with proof that's a fact about the product: what ships, how many kinds, a guarantee or delivery time, or a row of partner names. Never a made-up rating, customer count or quote.
 - At least one section breaks from a 3-up card grid where the wireframe leaves room: a split row (text beside an image), a stat strip of product facts, or a testimonial slot with neutral text ("Customer quote").
-- Feature copy names concrete things (plant names, materials, sizes, delivery days), one short sentence each.`,
+- Feature copy names concrete things (plant names, materials, sizes, delivery days), one short sentence each.
+- Keep every wireframe box. Then, if the wireframe doesn't have them, add below the drawn region, in this order: a proof section (product facts or partner names), an offer or pricing section (what's sold and from what price), a closing call to action that repeats the main button, and a footer with the brand, a few links and contact details.`,
     dashboard: `- KPI cards: a label, the figure, and a delta with its direction ("+12% vs last month", "↓ 3 from last week") in c-muted-fg.
 - A real chart: bars built from divs with the value above or beside each bar and labels on the axis (months, days), in a row with a fixed height.
-- Table rows with varied, realistic sample data: customers are made-up company names (Northwind Traders, Bluebird Bakery, Harbor & Pine), never a person's name or "Customer 1"; amounts, dates and statuses differ row to row.`,
-    settings: `- Sectioned cards, one per topic (Profile, Notifications, Plan), each with a title, a one-line description of what it controls, then its fields.
+- Table rows with varied, realistic sample data: customers are made-up company names (Northwind Traders, Bluebird Bakery, Harbor & Pine), never a person's name or "Customer 1"; amounts, dates and statuses differ row to row.
+- On small screens: a sidebar hidden there (hidden md:flex) comes with a compact top bar or a horizontal nav strip (md:hidden) carrying the same links, and wide tables sit in overflow-x-auto, so nothing is cut off.`,
+    settings: `- Sectioned cards, one per topic (Profile, Notifications, Plan), each with a title, a one-line description of what it controls, then its fields. The wireframe's controls are grouped into these cards by topic, never dumped as bare inputs in one box.
 - Inputs use the contract's surface and border (c-card-bg or c-input-bg with border c-border), not a flat grey block, each with a label tied to it.
 - One save action: a sticky bar at the bottom, or a save button at the end of each section.
 - The plan card shows the current plan, 2-3 things it includes, and the upgrade button.
-- No empty half-screen: a single max-w-3xl column, or a 2-column grid whose columns have balanced heights.`,
+- No empty half-screen: a single max-w-3xl column, or a 2-column grid whose columns have balanced heights. If the wireframe leaves half the width empty, fill it with a Plan or Account summary card as tall as the form beside it.
+- Toggles are styled switches, never bare browser checkboxes: a pill track with a sliding knob (role="switch" with aria-checked, or an sr-only peer checkbox with a peer-checked: track in c-primary-bg). Checkboxes and radios that stay take accent-[contract primary] and a c-border outline.`,
     profile: `- A header card: initials in a circle, the account's business or team name, its role and one fact (member since, plan).
 - Detail rows as label and value pairs (email at the brand's domain, location, time zone), with an edit action.
 - Recent activity as a short list with dates, varied entries, no person's names.`,
     generic: `- The first heading says what the page is for. Related things sit together in titled sections; no filler sections.
-- Real, varied sample values wherever data shows; no numbered stand-ins ("Item 1", "Item 2").`,
+- Real, varied sample values wherever data shows; no numbered stand-ins ("Item 1", "Item 2").
+- In forms, toggles are styled switches, never bare browser checkboxes: a pill track with a sliding knob (role="switch" with aria-checked, or an sr-only peer checkbox with a peer-checked: track in c-primary-bg). Checkboxes and radios that stay take accent-[contract primary] and a c-border outline.`,
 }

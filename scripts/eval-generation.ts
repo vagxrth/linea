@@ -8,14 +8,15 @@
 //                                           design check, the validator and its one repair call) with
 //                                           EVAL_GOOGLE_API_KEY, which must be set and must not be the
 //                                           app's key. Initial, workflow and refine rounds: a design is
-//                                           one model call, or two with its repair, and the SDK retries
-//                                           nothing, so the cap counts real calls. Every call is logged
+//                                           one model call, plus one to retry it if it stops early and
+//                                           one to repair it; the SDK retries nothing, so the cap counts
+//                                           real calls. Every call is logged
 //                                           with its route, fixture, run, attempt and finish reason, and
 //                                           every design with the validator's issues before and after.
 //   --cap <n>                               With --live: the most model calls it makes, 9 unless set, at
 //                                           most 30. The planned count is printed before any call. A
-//                                           design that wouldn't fit is skipped, and one whose repair
-//                                           wouldn't fit is checked without a repair.
+//                                           design that wouldn't fit is skipped, and a retry or repair
+//                                           that wouldn't fit isn't made.
 //   --repeat <n>                            With --live: the rounds n times over (1-5), within the same
 //                                           cap, to see how much the same fixture varies run to run.
 //   --out <dir>                             Also writes the snapshots, and a live run's designs, there.
@@ -42,8 +43,8 @@ import { buildImageManifest, designHtmlForPrompt, type ImageManifest } from "@/l
 import { outlineImageSlots, truncateOutline } from "@/lib/wireframe-outline"
 import { EVAL_FIXTURES, type EvalFixture } from "./eval-fixtures"
 
-// A design is at most two calls: the design, and one repair when the check finds errors
-const CALLS_PER_DESIGN = 2
+// A design is at most three calls: the design, one retry if it stopped early, and one repair
+const CALLS_PER_DESIGN = 3
 const MAX_REPEAT = 5
 // The most model calls a live run makes, unless --cap says otherwise, and the most --cap allows
 const DEFAULT_CAP = 9
@@ -100,9 +101,9 @@ export const repairOutcome = (check: CheckReport | null, repairFits: boolean) =>
 export const livePlan = (fixtures: number, repeat: number, cap: number) => {
     const designsPerRun = fixtures * 2 + 3
     const designs = designsPerRun * repeat
-    return `Planned: ${designs} designs (${designsPerRun} a run × ${repeat} run${repeat === 1 ? "" : "s"}: initial, then workflow, then refine), one model call each or ${CALLS_PER_DESIGN} with a repair: ` +
+    return `Planned: ${designs} designs (${designsPerRun} a run × ${repeat} run${repeat === 1 ? "" : "s"}: initial, then workflow, then refine), one model call each, plus one for a retry and one for a repair: ` +
         `${designs} to ${designs * CALLS_PER_DESIGN} calls. Cap: ${cap}, so at most ${Math.min(cap, designs * CALLS_PER_DESIGN)} calls are made` +
-        `${designs * CALLS_PER_DESIGN > cap ? "; designs past the cap are skipped, and a repair that wouldn't fit isn't made" : ""}.`
+        `${designs * CALLS_PER_DESIGN > cap ? "; designs past the cap are skipped, and a retry or repair that wouldn't fit isn't made" : ""}.`
 }
 
 // The app's own key, from the environment or the env files `next` reads, to make sure the eval
@@ -192,7 +193,8 @@ const live = async (prepared: Prepared[], out: string | null, repeat: number, ca
             outcomes.push({ design: label, route, run: number, calls: 0, errorsBefore: null, errorsAfter: null, repair: "skipped" })
             return null
         }
-        const repairFits = calls + CALLS_PER_DESIGN <= cap
+        // A retry or repair is made only while a call is left under the cap
+        const canCall = () => calls < cap
         const attempts: AttemptReport[] = []
         let check: CheckReport | null = null
         let text = ""
@@ -201,11 +203,13 @@ const live = async (prepared: Prepared[], out: string | null, repeat: number, ca
                 model,
                 design: request,
                 attachments: [],
-                repair: repairFits,
+                repair: true,
+                retry: true,
+                canCall,
                 maxRetries: 0,
                 onAttempt: (report) => {
                     attempts.push(report)
-                    console.log(JSON.stringify({ call: calls, route, fixture, run: number, attempt: report.attempt, mode: report.mode, finishReason: report.finishReason, ms: report.ms, usage: report.usage }))
+                    console.log(JSON.stringify({ call: calls, route, fixture, run: number, attempt: report.attempt, ...(report.retry ? { retry: true } : {}), mode: report.mode, finishReason: report.finishReason, ms: report.ms, usage: report.usage }))
                 },
                 onCheck: (report) => {
                     check = report
@@ -224,7 +228,7 @@ const live = async (prepared: Prepared[], out: string | null, repeat: number, ca
         writeFileSync(path.join(directory, `${name}.html`), html)
         if (html !== first) writeFileSync(path.join(directory, `${name}.first.html`), first)
         const result = check as CheckReport | null
-        const { before, after, residual, outcome, shown: repair } = repairOutcome(result, repairFits)
+        const { before, after, residual, outcome, shown: repair } = repairOutcome(result, result?.repair !== "not-sent")
         outcomes.push({ design: label, route, run: number, calls: attempts.length, errorsBefore: errorCount(before), errorsAfter: errorCount(after), repair: outcome })
         console.log(JSON.stringify({ design: name, route, calls: attempts.length, characters: html.length, check: issueSummary(before), repair, ...(result?.discarded ? { discarded: result.discarded } : {}), ...(result?.after ? { afterRepair: issueSummary(result.after) } : {}), ...review(html, request, previous) }))
         for (const line of issueLines("Issues in the first design", before)) console.log(line)

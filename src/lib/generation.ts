@@ -6,7 +6,7 @@ import { chargedGeneration } from "./credits"
 import { buildDesignContract, contractCorrections, type DesignContract } from "./design-contract"
 import { generateDesign, type DesignAttachment } from "./design-generation"
 import { DESIGN_MODEL_ID, type DesignRequest } from "./design-request"
-import { acceptsReplacement } from "./design-stream"
+import { acceptsReplacement, acceptsRestart } from "./design-stream"
 import { buildImageManifest, loadImages, type ImageManifest, type LoadedImage } from "./image-manifest"
 import type { OutlineImageSlot } from "./wireframe-outline"
 
@@ -87,6 +87,7 @@ export const streamDesign = ({ request, cost, design, attachments }: StreamDesig
         abortSignal: generation.abortSignal,
         onError: generation.onError,
         repair: acceptsReplacement(request),
+        retry: acceptsRestart(request),
     }))
 }
 

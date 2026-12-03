@@ -1,6 +1,6 @@
 import { streamText, type LanguageModel, type UserContent } from "ai"
 import { DESIGN_MAX_OUTPUT_TOKENS, DESIGN_PROVIDER_OPTIONS, DESIGN_TEMPERATURE, designPrompt, type DesignRequest } from "./design-request"
-import { REPLACEMENT_MARK } from "./design-stream"
+import { REPLACEMENT_MARK, RESTART_MARK } from "./design-stream"
 import { errorCount, issueSummary, repairProblems, touchedBy, validate, type Issue, type ValidationContext } from "./design-validator"
 import { elementsOf, parseHtml } from "./html-tree"
 import { designHtmlForPrompt, resolveDesignImages } from "./image-manifest"
@@ -25,7 +25,8 @@ export class IncompleteDesignError extends Error {
 export type DesignAttachment = Exclude<UserContent, string>[number]
 
 // One model call, as it finished
-export type AttemptReport = { mode: DesignRequest["mode"]; attempt: 1 | 2; finishReason: string; usage?: unknown; ms: number }
+// attempt counts every call for the design: the design, a retry of it, a repair
+export type AttemptReport = { mode: DesignRequest["mode"]; attempt: number; retry?: boolean; finishReason: string; usage?: unknown; ms: number }
 
 // What the check found, and what came of the repair: not checked (the check threw on the first
 // design), not needed (no errors), not sent (the client can't take a replacement), kept, discarded (it
@@ -48,6 +49,11 @@ export type GenerateDesignOptions = {
     onError?: (event: { error: unknown }) => void
     // Whether a repaired design may follow the first: the client reads replacements
     repair: boolean
+    // Whether a design that stopped before it was finished is tried once more in the same response: the
+    // client reads a restart
+    retry?: boolean
+    // Asked before each extra call (a retry or a repair): the eval says no once its cap is reached
+    canCall?: () => boolean
     // The SDK's retries of a failed call; the eval sets 0, so its cap counts real calls
     maxRetries?: number
     onAttempt?: (report: AttemptReport) => void
@@ -55,6 +61,9 @@ export type GenerateDesignOptions = {
 }
 
 // --- What the check needs to know about the request ----------------------------------------------
+
+// Every outline item's id, nested ones included
+const nodeIds = (nodes: OutlineNode[]): string[] => nodes.flatMap((node) => [node.id, ...nodeIds(node.children ?? [])])
 
 // The words written on the wireframe, as the user wrote them
 const copyText = (nodes: OutlineNode[]): string[] => nodes.flatMap((node) => [...(node.text ? [node.text] : []), ...copyText(node.children ?? [])])
@@ -68,7 +77,12 @@ const frameWidth = (outline: { frame: { width: number } } | null | undefined) =>
 export const validationContextFor = (design: DesignRequest): ValidationContext => {
     switch (design.mode) {
         case "initial":
-            return { mode: "initial", suppliedText: [...(design.outline ? copyText(design.outline.nodes) : []), ...(design.legacyOutline ? [design.legacyOutline] : [])].join("\n"), width: frameWidth(design.outline) }
+            return {
+                mode: "initial",
+                suppliedText: [...(design.outline ? copyText(design.outline.nodes) : []), ...(design.legacyOutline ? [design.legacyOutline] : [])].join("\n"),
+                width: frameWidth(design.outline),
+                ...(design.outline ? { outlineNodes: nodeIds(design.outline.nodes) } : {}),
+            }
         case "refine":
             return {
                 mode: "refine",
@@ -89,7 +103,7 @@ export const validationContextFor = (design: DesignRequest): ValidationContext =
 
 // One call: the design's text with its images resolved as it streams, and a promise that settles
 // once the model says how it finished, rejecting when it didn't finish
-const callModel = (options: GenerateDesignOptions, request: DesignRequest, attachments: DesignAttachment[], attempt: 1 | 2) => {
+const callModel = (options: GenerateDesignOptions, request: DesignRequest, attachments: DesignAttachment[], attempt: number, retry = false) => {
     const startedAt = Date.now()
     const { system, text } = designPrompt(request)
     const result = streamText({
@@ -105,7 +119,7 @@ const callModel = (options: GenerateDesignOptions, request: DesignRequest, attac
     })
     // Every call leaves a line, how it finished and the tokens it took
     const report = (finishReason: string, usage?: unknown) => {
-        const line: AttemptReport = { mode: request.mode, attempt, finishReason, ...(usage ? { usage } : {}), ms: Date.now() - startedAt }
+        const line: AttemptReport = { mode: request.mode, attempt, ...(retry ? { retry } : {}), finishReason, ...(usage ? { usage } : {}), ms: Date.now() - startedAt }
         console.info(`[design] ${JSON.stringify(line)}`)
         options.onAttempt?.(line)
     }
@@ -179,6 +193,20 @@ export const withCarriedProblems = <T extends GenerateDesignOptions["design"]>(d
     }
 }
 
+// A design that finished by the model's account but came back cut off: not ending in a tag, or wrapped
+// in <div data-generated-ui> without its closing </div>
+export const cutOff = (html: string) => {
+    const text = html.trim()
+    if (!text) return false
+    if (!text.endsWith(">")) return true
+    if (/^<div\b[^>]*\bdata-generated-ui\b/i.test(text)) {
+        const opened = (text.match(/<div\b/gi) ?? []).length
+        const closed = (text.match(/<\/div\s*>/gi) ?? []).length
+        return closed < opened
+    }
+    return false
+}
+
 // --- Generating a design -----------------------------------------------------------------------
 
 // The design as it streams, then, when a repair beat it, REPLACEMENT_MARK and the repaired design.
@@ -186,13 +214,32 @@ export const withCarriedProblems = <T extends GenerateDesignOptions["design"]>(d
 // leaves the first design as it is.
 export async function* generateDesign(options: GenerateDesignOptions): AsyncGenerator<string, void> {
     const { design } = options
-    const first = callModel(options, withCarriedProblems(design), options.attachments, 1)
-    let html = ''
-    for await (const chunk of first.chunks) {
-        html += chunk
-        yield chunk
+    const request = withCarriedProblems(design)
+    let attempt = 1
+    // One call for the design, streamed as it comes; throws IncompleteDesignError when it stopped early
+    // or came back cut off
+    const stream = async function* (retry: boolean) {
+        const call = callModel(options, request, options.attachments, attempt, retry)
+        let text = ''
+        for await (const chunk of call.chunks) {
+            text += chunk
+            yield chunk
+        }
+        await call.finished
+        if (cutOff(text)) throw new IncompleteDesignError('truncated')
+        return text
     }
-    await first.finished
+    let html = ''
+    try {
+        html = yield* stream(false)
+    } catch (error) {
+        // Once more, from scratch, before the response breaks off: the client drops what it has
+        if (!(error instanceof IncompleteDesignError) || !options.retry || options.abortSignal?.aborted || options.canCall?.() === false) throw error
+        console.warn(`[design] The design stopped before it was finished (${error.finishReason}); trying once more`)
+        attempt++
+        yield RESTART_MARK
+        html = yield* stream(true)
+    }
     if (!html.trim()) return
 
     const context = validationContextFor(design)
@@ -208,7 +255,7 @@ export async function* generateDesign(options: GenerateDesignOptions): AsyncGene
         options.onCheck?.({ mode: design.mode, before, after, repair, ...(discarded ? { discarded } : {}) })
     }
     if (errorCount(before) === 0) return report(null, 'not-needed')
-    if (!options.repair) return report(null, 'not-sent')
+    if (!options.repair || options.canCall?.() === false) return report(null, 'not-sent')
 
     // The first design is whole: the client keeps it unless a better one follows
     yield REPLACEMENT_MARK
@@ -219,7 +266,7 @@ export async function* generateDesign(options: GenerateDesignOptions): AsyncGene
             manifest: design.manifest,
             html: designHtmlForPrompt(html, design.manifest),
             problems: repairProblems(before),
-        }, [], 2)
+        }, [], ++attempt)
         let repaired = ''
         for await (const chunk of repair.chunks) repaired += chunk
         await repair.finished

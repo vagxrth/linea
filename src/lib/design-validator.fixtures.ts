@@ -53,3 +53,14 @@ export const RUN2_LANDING_REFINE = run2("landing-refine")
 // value="Your Name" and your.email@example.com, left after its repair
 export const RUN2_SETTINGS_INITIAL = run2("settings-form-initial")
 export const RUN2_SETTINGS_REFINE = run2("settings-form-refine")
+
+// Run 3 of the live eval, on 32c5390 (2026-11-12), as it came back
+const run3 = (name: string) => readFileSync(new URL(`./__fixtures__/eval-2026-11-12/${name}.html`, import.meta.url), "utf8")
+
+// Its 9 wireframe ids written as id= rather than data-node
+export const RUN3_LANDING_INITIAL = run3("landing-initial")
+// All 20 data-nodes kept
+export const RUN3_DASHBOARD_INITIAL = run3("dense-dashboard-initial")
+// All 15 data-nodes kept; its toggles are browser checkboxes with size and border classes only
+export const RUN3_SETTINGS_INITIAL = run3("settings-form-initial")
+export const RUN3_WORKFLOW_SETTINGS = run3("workflow-settings")

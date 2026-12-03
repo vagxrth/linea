@@ -11,7 +11,7 @@ import { clipText, describeElement, elementChildren, elementsOf, isWithin, neare
 // the same issues. An error is worth one repair call (src/lib/design-generation.ts); a warning is
 // only reported.
 
-export type IssueKind = "contrast" | "color" | "copy" | "name" | "placeholder" | "duplicate-column" | "image-size" | "collapsed-height" | "inline-svg"
+export type IssueKind = "contrast" | "color" | "copy" | "name" | "placeholder" | "duplicate-column" | "image-size" | "collapsed-height" | "inline-svg" | "data-node" | "control"
 
 export type Issue = {
     kind: IssueKind
@@ -40,6 +40,8 @@ export type ValidationContext = {
     width?: number
     // A refine's request: a problem the page already had stays an error when the request touches its part
     request?: string
+    // An initial design's wireframe node ids, which its elements carry as data-node
+    outlineNodes?: string[]
 }
 
 export const DEFAULT_FRAME_WIDTH = 1280
@@ -723,6 +725,55 @@ const collapsedHeightIssues = (page: Page): Issue[] => {
     }))
 }
 
+// --- Wireframe markers ---------------------------------------------------------------------------
+
+// An initial design built from a wireframe carries data-node="<id>" for its outline items; one that
+// drops more than this share can't be refined in place
+export const MAX_DROPPED_NODES = 0.25
+
+const dataNodeIssues = (page: Page, context: ValidationContext): Issue[] => {
+    const wanted = [...new Set(context.outlineNodes ?? [])]
+    if (context.mode !== "initial" || wanted.length === 0) return []
+    const carried = new Set(page.all.map((node) => node.attributes.get("data-node")).filter(Boolean))
+    const missing = wanted.filter((id) => !carried.has(id))
+    if (missing.length / wanted.length <= MAX_DROPPED_NODES) return []
+    // The model sometimes writes the outline's ids as id= instead
+    const asIds = missing.filter((id) => page.all.some((node) => node.attributes.get("id") === id))
+    return [{
+        kind: "data-node",
+        severity: "error",
+        key: "data-node",
+        count: missing.length,
+        message: `Only ${wanted.length - missing.length} of the wireframe's ${wanted.length} items carry their data-node (missing: ${missing.slice(0, 8).join(", ")}${missing.length > 8 ? "…" : ""})${asIds.length ? `; ${asIds.length} are written as id= instead` : ""}. Put data-node="<id>" on the element built for each outline item.`,
+    }]
+}
+
+// --- Form controls ---------------------------------------------------------------------------------
+
+// A checkbox the page styles: appearance-none with its own look, an accent color, or the hidden peer
+// of a custom switch. Size and border classes alone leave the browser's own box.
+const styledCheckbox = (node: HtmlElement, page: Page) => {
+    if (node.classes.some((name) => /(^|:)(appearance-none|accent-|peer$|sr-only$)/.test(name) || name === "peer")) return true
+    const values = page.styles.get(node)!.values
+    if (/none/.test(values.get("appearance") ?? values.get("-webkit-appearance") ?? "") || values.has("accent-color")) return true
+    // A switch around it, or a sibling drawn as one
+    const around = node.parent
+    return Boolean(around && [around, ...elementChildren(around)].some((other) => other.attributes.get("role") === "switch" || other.classes.some((name) => /^peer-/.test(name) || /(^|:)peer-checked:/.test(name))))
+}
+
+const controlIssues = (page: Page): Issue[] => {
+    const bare = page.all.filter((node) => node.tag === "input" && (node.attributes.get("type") ?? "").toLowerCase() === "checkbox" && node.attributes.get("role") !== "switch" && !page.styles.get(node)!.hidden && !styledCheckbox(node, page))
+    if (bare.length === 0) return []
+    return [{
+        kind: "control",
+        severity: "warning",
+        key: "control|checkbox",
+        count: bare.length,
+        regions: regionsOf(bare),
+        message: `${bare.length} unstyled browser checkbox${bare.length === 1 ? "" : "es"} (in ${[...new Set(bare.map((node) => nearestLandmark(node) ?? describeElement(node)))].slice(0, 3).join(", ")}). Draw toggles as switches (role="switch", or an sr-only peer checkbox with a peer-checked: track), and give checkboxes accent-[primary] and a c-border outline.`,
+    }]
+}
+
 // --- Inline SVG --------------------------------------------------------------------------------
 
 const svgIssues = (page: Page): Issue[] => {
@@ -754,6 +805,8 @@ const findIssues = (html: string, contract: DesignContract, context: ValidationC
         ...imageIssues(page),
         ...collapsedHeightIssues(page),
         ...svgIssues(page),
+        ...dataNodeIssues(page, context),
+        ...controlIssues(page),
     ]
 }
 
@@ -777,7 +830,7 @@ export const errorCount = (issues: Issue[]) => issues.filter((issue) => issue.se
 // The errors as the repair request lists them, one per line, most important first
 export const REPAIR_LIST_LIMIT = 20
 
-const KIND_ORDER: IssueKind[] = ["contrast", "duplicate-column", "image-size", "collapsed-height", "inline-svg", "placeholder", "name", "copy", "color"]
+const KIND_ORDER: IssueKind[] = ["contrast", "duplicate-column", "image-size", "collapsed-height", "inline-svg", "data-node", "placeholder", "name", "copy", "color", "control"]
 
 export const repairProblems = (issues: Issue[]) => {
     const errors = issues
