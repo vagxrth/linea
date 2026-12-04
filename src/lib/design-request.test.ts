@@ -340,8 +340,8 @@ describe("the rules run 3 asked for", () => {
 
     it("give a dashboard a mobile nav when its sidebar hides, and scroll wide tables", () => {
         expect(PAGE_RECIPES.dashboard).toContain("a sidebar hidden there (hidden md:flex) comes with a compact top bar or a horizontal nav strip (md:hidden) carrying the same links.")
-        expect(PAGE_RECIPES.dashboard).toContain("Every table that can be wider than a 390px phone sits in a relative wrapper with overflow-x-auto, and a right-edge fade shows there's more")
-        expect(PAGE_RECIPES.dashboard).toContain("so no column is clipped at 390px")
+        expect(PAGE_RECIPES.dashboard).toContain("Every table that can be wider than a 390px phone is built as: an outer div with relative, holding an inner div with overflow-x-auto that holds the table, and the right-edge fade as the inner div's sibling")
+        expect(PAGE_RECIPES.dashboard).toContain("never inside the scroller, so the fade stays pinned while the table scrolls and no column is clipped at 390px")
         expect(PAGE_RECIPES.dashboard).toContain("Header chips, tabs and filters beside a chart's title wrap (flex flex-wrap gap-2) below its title and subtitle on small screens, never overlapping them.")
     })
 })

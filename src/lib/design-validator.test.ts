@@ -557,6 +557,21 @@ describe("proof that the page made up", () => {
         expect(ofKind(validate(landingPage(strip), dashboard, { mode: "initial", pageKind: "dashboard" }), "proof")).toEqual([])
     })
 
+    it("counts figure tiles with words after them, as run 5's band had: 14 varieties, 2-day dispatch, 30-day guarantee", () => {
+        const band = '<section><h2>Why Veridian</h2><div class="grid grid-cols-3"><div><p>14 varieties</p><p>In stock now</p></div><div><p>2-day dispatch</p><p>From our greenhouse</p></div><div><p>30-day guarantee</p><p>On every plant</p></div></div></section>'
+        const [issue] = proof(landingPage(band))
+        expect(issue).toMatchObject({ severity: "warning", count: 3 })
+        expect(issue.message).toMatch(/^The proof band has figures the request never gave: "14", "2", "30"/)
+        expect(proof(landingPage(band), "14 varieties, dispatched in 2 days, a 30-day guarantee")).toEqual([])
+    })
+
+    it("judges pricing by the band's own words or its section's title, not a word elsewhere in the section", () => {
+        const section = (heading: string, intro: string) => landingPage(`<section><h2>${heading}</h2><p>${intro}</p><div class="grid grid-cols-3"><div><p>10k+</p><p>Customers</p></div><div><p>98%</p><p>Satisfied</p></div></div></section>`)
+        expect(proof(section("Why Veridian", "Flexible plans for every flat."))).toHaveLength(1)
+        expect(proof(section("Pricing", "Pick one."))).toEqual([])
+        expect(proof(landingPage('<section><div class="grid grid-cols-2"><div><p>$12</p><p>per month</p></div><div><p>$24</p><p>per month</p></div></div></section>'))).toEqual([])
+    })
+
     it("counts numbers in a section titled as proof", () => {
         expect(proof(landingPage('<section><h2>Trusted by customers</h2><p>Over 2,000 orders shipped this year</p></section>'))).toEqual([expect.objectContaining({ count: 1 })])
     })

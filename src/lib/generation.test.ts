@@ -606,6 +606,33 @@ describe("a call the model's provider fails", () => {
         expect(streamText).toHaveBeenCalledTimes(2)
     })
 
+    it("tries an early stop that sent nothing again, even for a client that can't restart", async () => {
+        modelAnswers([[], "unknown"], [inChunks(DASHBOARD_REPAIRED), "stop"])
+        const text = await drain(generateDesign({ ...quick, retry: false }))
+        expect(text).toBe(repaired)
+        expect(text).not.toContain(RESTART_MARK)
+        expect(streamText).toHaveBeenCalledTimes(2)
+    })
+
+    it("tries a repair the provider failed once more, within the caller's calls", async () => {
+        const first = inChunks(DASHBOARD_INITIAL)
+        modelAnswers([first, "stop"])
+        modelFails(providerError(503))
+        modelAnswers([inChunks(DASHBOARD_REPAIRED), "stop"])
+        const text = await drain(generateDesign({ ...quick, repair: true }))
+        expect(finalDesign(text)).toBe(repaired)
+        expect(streamText).toHaveBeenCalledTimes(3)
+
+        vi.mocked(streamText).mockReset()
+        let left = 1
+        modelAnswers([first, "stop"])
+        modelFails(providerError(503))
+        // The cap leaves the repair its one call and no retry: the first design stands
+        const capped = await drain(generateDesign({ ...quick, repair: true, canCall: () => left-- > 0 }))
+        expect(finalDesign(capped)).toBe(resolveDesignHtml(DASHBOARD_INITIAL, manifest, colors))
+        expect(streamText).toHaveBeenCalledTimes(2)
+    })
+
     it("stops at the eval's cap", async () => {
         let left = 1
         modelFails(providerError(503))
@@ -629,6 +656,18 @@ describe("classifyProviderError", () => {
         expect(read(Object.assign(new Error("Failed after 3 attempts."), { name: "AI_RetryError", lastError: providerError(503) }))).toEqual(["http 503", true])
         expect(read(Object.assign(new Error("Candidate was blocked due to PROHIBITED_CONTENT"), { statusCode: 200 }))).toEqual(["safety block", false])
         expect(read(new RangeError("something else"))).toEqual(["error: something else", false])
+    })
+
+    it("goes by the status before the body: a 429 or 503 that says blocked still retries, a 400 that says safety doesn't", () => {
+        const read = (error: unknown) => { const { reason, retryable } = classifyProviderError(error); return [reason, retryable] }
+        expect(read(providerError(429, { message: "Quota exceeded; requests blocked for this project", responseBody: '{"error":{"status":"RESOURCE_EXHAUSTED"}}' }))).toEqual(["http 429", true])
+        expect(read(providerError(503, { responseBody: "safety service overloaded" }))).toEqual(["http 503", true])
+        expect(read(providerError(400, { message: "Request blocked: SAFETY" }))).toEqual(["http 400", false])
+        expect(read(providerError(408))).toEqual(["http 408", true])
+        expect(read(providerError(409))).toEqual(["http 409", true])
+        expect(read(providerError(404))).toEqual(["http 404", false])
+        // Without a status, a safety block isn't retried
+        expect(read(new Error("Candidate was blocked due to SAFETY"))).toEqual(["safety block", false])
     })
 
     it("reads a 429's Retry-After in seconds, ms or as a date, and caps it", () => {

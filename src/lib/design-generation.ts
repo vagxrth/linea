@@ -62,13 +62,14 @@ export const classifyProviderError = (failure: unknown): ProviderCallError => {
     }
     const text = chain.map((error) => `${String(error.message ?? "")} ${String(error.responseBody ?? "")}`).join(" ")
     if (chain.length === 0 || chain.every((error) => /NoOutputGenerated/.test(String(error.name)))) return new ProviderCallError("no output", true, undefined, { cause: failure })
-    if (SAFETY.test(text)) return new ProviderCallError("safety block", false, undefined, { cause: failure })
-    const status = chain.map((error) => error.statusCode).find((code): code is number => typeof code === "number")
+    // The status decides first: a 429 or 503 whose body mentions "blocked" is still an overload
+    const status = chain.map((error) => error.statusCode).find((code): code is number => typeof code === "number" && code >= 400)
     if (status !== undefined) {
         const headers = chain.map((error) => error.responseHeaders).find(Boolean)
-        const retryable = status === 429 || (status >= 500 && status !== 501)
+        const retryable = status === 408 || status === 409 || status === 429 || (status >= 500 && status !== 501)
         return new ProviderCallError(`http ${status}`, retryable, status === 429 ? retryAfter(headers) : undefined, { cause: failure })
     }
+    if (SAFETY.test(text)) return new ProviderCallError("safety block", false, undefined, { cause: failure })
     const network = chain.some((error) =>
         /^(AbortError|TimeoutError)$/.test(String(error.name)) ||
         NETWORK_CODES.test(String(error.code ?? "")) ||
@@ -188,8 +189,11 @@ const callModel = (options: GenerateDesignOptions, request: DesignRequest, attac
         },
         maxRetries: options.maxRetries ?? 0,
     })
-    // Every call leaves a line, how it finished and the tokens it took
+    // Every call leaves one line, how it finished and the tokens it took
+    let reported = false
     const report = (finishReason: string, usage?: unknown, error?: string) => {
+        if (reported) return
+        reported = true
         const line: AttemptReport = { mode: request.mode, attempt, ...(retry ? { retry } : {}), finishReason, ...(error ? { error } : {}), ...(usage ? { usage } : {}), ms: Date.now() - startedAt }
         console.info(`[design] ${JSON.stringify(line)}`)
         options.onAttempt?.(line)
@@ -204,8 +208,8 @@ const callModel = (options: GenerateDesignOptions, request: DesignRequest, attac
             report('no-output', undefined, failed.reason)
             throw failed
         }
-        if (finishReason === 'error' && failure) {
-            // Failed partway through
+        if (failure && finishReason !== 'stop') {
+            // Failed partway through: an error event in the stream
             const failed = classifyProviderError(failure)
             report(finishReason, await result.totalUsage.catch(() => undefined), failed.reason)
             throw failed
@@ -216,7 +220,14 @@ const callModel = (options: GenerateDesignOptions, request: DesignRequest, attac
     // The caller reports a failure; this only keeps one nobody reads (an aborted request's) quiet
     finished.catch(() => {})
     const placeholderColors = { fill: request.contract.colors.muted, ink: request.contract.colors.mutedForeground }
-    return { chunks: resolveDesignImages(result.textStream, request.manifest, placeholderColors), finished }
+    // An error thrown while reading the stream (a dropped body: undici's TypeError "terminated"), as a
+    // provider failure that's logged and can be retried
+    const fail = (error: unknown) => {
+        const failed = classifyProviderError(failure ?? error)
+        report('error', undefined, failed.reason)
+        return failed
+    }
+    return { chunks: resolveDesignImages(result.textStream, request.manifest, placeholderColors), finished, fail }
 }
 
 // A repair keeps at least this share of the first design's length
@@ -311,10 +322,15 @@ export async function* generateDesign(options: GenerateDesignOptions): AsyncGene
     const stream = async function* (thinking: number, retry: boolean) {
         const call = callModel(options, request, options.attachments, attempt, retry, DESIGN_RETRY_THINKING_BUDGETS[thinking])
         let text = ''
-        for await (const chunk of call.chunks) {
-            text += chunk
-            sent++
-            yield chunk
+        try {
+            for await (const chunk of call.chunks) {
+                text += chunk
+                sent++
+                yield chunk
+            }
+        } catch (error) {
+            if (error instanceof ProviderCallError || error instanceof IncompleteDesignError || options.abortSignal?.aborted) throw error
+            throw call.fail(error)
         }
         await call.finished
         if (cutOff(text)) throw new IncompleteDesignError('truncated')
@@ -336,7 +352,8 @@ export async function* generateDesign(options: GenerateDesignOptions): AsyncGene
             const stopped = error instanceof IncompleteDesignError && error.finishReason !== 'content-filter'
             const failed = error instanceof ProviderCallError && error.retryable
             // A restart, so the client drops what it has, is needed only once some of this attempt went out
-            const allowed = stopped ? options.retry : failed && (sent === 0 || options.retry)
+            // An early stop or a provider failure with nothing sent yet is tried again for any client
+            const allowed = (stopped || failed) && (sent === 0 || options.retry)
             if (!allowed || tries > delays.length || options.abortSignal?.aborted || options.canCall?.() === false) throw error
             const delay = stopped ? delays[tries - 1] : Math.max(delays[tries - 1] + (delays[tries - 1] > 0 ? jitter() : 0), (error as ProviderCallError).retryAfterMs ?? 0)
             if (stopped) {
@@ -371,16 +388,36 @@ export async function* generateDesign(options: GenerateDesignOptions): AsyncGene
     // The first design is whole: the client keeps it unless a better one follows
     yield REPLACEMENT_MARK
     try {
-        const repair = callModel(options, {
+        const repairRequest: DesignRequest = {
             mode: 'repair',
             contract: design.contract,
             manifest: design.manifest,
             html: designHtmlForPrompt(html, design.manifest),
             problems: repairProblems(before),
-        }, [], ++attempt)
-        let repaired = ''
-        for await (const chunk of repair.chunks) repaired += chunk
-        await repair.finished
+        }
+        // The repair isn't sent until it's checked, so a call the provider failed is tried once more,
+        // within the caller's calls
+        const repairOnce = async () => {
+            const repair = callModel(options, repairRequest, [], ++attempt)
+            let text = ''
+            try {
+                for await (const chunk of repair.chunks) text += chunk
+            } catch (error) {
+                if (error instanceof ProviderCallError || options.abortSignal?.aborted) throw error
+                throw repair.fail(error)
+            }
+            await repair.finished
+            return text
+        }
+        let repaired: string
+        try {
+            repaired = await repairOnce()
+        } catch (error) {
+            if (!(error instanceof ProviderCallError) || !error.retryable || options.abortSignal?.aborted || options.canCall?.() === false) throw error
+            await wait(Math.max((delays[0] ?? 0) + ((delays[0] ?? 0) > 0 ? jitter() : 0), error.retryAfterMs ?? 0), options.abortSignal)
+            if (options.abortSignal?.aborted) throw error
+            repaired = await repairOnce()
+        }
         if (options.abortSignal?.aborted) return report(null, 'failed')
         const after = checked(repaired, design, context)
         if (!after) return report(null, 'failed')

@@ -857,8 +857,9 @@ const trackIssues = (page: Page, contract: DesignContract): Issue[] => {
 
 // --- Proof that the page made up --------------------------------------------------------------------
 
-// A figure on its own: 12k, 98%, $2M, 4.9, 10,000+, 3x
-const STAT = /^[+~]?[$€£¥]?\d[\d,.]*\s?(?:%|[kmb]|x|\+)?\+?$/i
+// A figure, alone or with up to three words after it: 12k, 98%, $2M, 4.9, 10,000+, 14 varieties,
+// 2-day dispatch, 30-day guarantee
+const STAT = /^[+~]?[$€£¥]?\d[\d,.]*\s?(?:%|[kmb]|x|\+)?\+?(?:[-\s][a-z][a-z-]*){0,3}$/i
 // A section that is proof by its title
 const PROOF_TITLE = /\b(trusted|customers?|clients?|proof|results|numbers|by the numbers|testimonials?|reviews?|loved|why (?:us|choose))\b/i
 // Pricing isn't proof: its prices are what's sold
@@ -887,10 +888,14 @@ const proofIssues = (page: Page, context: ValidationContext): Issue[] => {
         const title = SECTION_TAGS.has(node.tag) ? elementsOf(node).find((inner) => /^h[1-4]$/.test(inner.tag)) : undefined
         const titled = title && PROOF_TITLE.test(textContent(title))
         const strip = elementChildren(node).filter(statTile).length >= 2
-        // Pricing by its section's title or words
-        let section: HtmlElement = node
-        for (let at: HtmlElement | null = node; at && at.tag !== ROOT; at = at.parent) if (SECTION_TAGS.has(at.tag)) { section = at; break }
-        if ((titled || strip) && !PRICING.test(textContent(section))) bands.push(node)
+        // Pricing by the band's own words, or its section's title: not the whole section's text, where
+        // one "plans" in a paragraph would hide a made-up stat strip
+        let heading = title
+        for (let at: HtmlElement | null = node; !heading && at && at.tag !== ROOT; at = at.parent) {
+            if (SECTION_TAGS.has(at.tag)) heading = elementsOf(at).find((inner) => /^h[1-4]$/.test(inner.tag))
+        }
+        const words = (at: HtmlElement) => elementsOf(at).map(ownText).join(" ")
+        if ((titled || strip) && !PRICING.test(words(node)) && !(heading && PRICING.test(words(heading)))) bands.push(node)
     }
     const supplied = new Set([...(context.suppliedText ?? "").matchAll(NUMBERS)].map(([found]) => numberKey(found)))
     const invented = new Map<string, HtmlElement>()
