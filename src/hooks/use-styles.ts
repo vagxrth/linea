@@ -15,6 +15,7 @@ import { imageProblem } from "@/lib/image-upload"
 import { createUploadQueue } from "@/lib/upload-queue"
 import { useOutOfCredits } from "./use-subscription"
 import DOMPurify from 'dompurify'
+import { DESIGN_SANITIZE_CONFIG } from "@/lib/design-sanitize"
 import { BOARD_IMAGE_LIMIT } from "../../convex/limits"
 
 export interface MoodboardImage {
@@ -295,12 +296,7 @@ export const useStyleGuide = (projectId: string, images: MoodboardImage[], fileI
 // DOMPurify's HTML profile keeps <style> blocks and forms, which designs use. The sandboxed
 // frame the design is shown in is what keeps its CSS and forms away from the app.
 const sanitize = (html: string) => {
-    return DOMPurify.sanitize(html, {
-        USE_PROFILES: { html: true },
-        FORBID_TAGS: ['script', 'iframe'],
-        FORBID_ATTR: ['onerror', 'onload', 'onclick'],
-        ALLOWED_URI_REGEXP: /^(?:(?!\s*(?:javascript|data):).)*$/i,
-    })
+    return DOMPurify.sanitize(html, DESIGN_SANITIZE_CONFIG)
 }
 
 export const useUpdateContainer = (shape: GeneratedUIShape) => {

@@ -1,5 +1,5 @@
 import { streamText, type LanguageModel, type UserContent } from "ai"
-import { DESIGN_MAX_OUTPUT_TOKENS, DESIGN_PROVIDER_OPTIONS, DESIGN_TEMPERATURE, designPrompt, type DesignRequest } from "./design-request"
+import { DESIGN_MAX_OUTPUT_TOKENS, pageKindFor, DESIGN_RETRY_DELAYS, DESIGN_RETRY_THINKING_BUDGETS, DESIGN_TEMPERATURE, designPrompt, designProviderOptions, type DesignRequest } from "./design-request"
 import { REPLACEMENT_MARK, RESTART_MARK } from "./design-stream"
 import { errorCount, issueSummary, repairProblems, touchedBy, validate, type Issue, type ValidationContext } from "./design-validator"
 import { elementsOf, parseHtml } from "./html-tree"
@@ -49,9 +49,11 @@ export type GenerateDesignOptions = {
     onError?: (event: { error: unknown }) => void
     // Whether a repaired design may follow the first: the client reads replacements
     repair: boolean
-    // Whether a design that stopped before it was finished is tried once more in the same response: the
-    // client reads a restart
+    // Whether a design that stopped before it was finished is tried again in the same response (up to
+    // twice): the client reads a restart
     retry?: boolean
+    // The waits before each retry, ms (tests pass zeros)
+    retryDelays?: readonly number[]
     // Asked before each extra call (a retry or a repair): the eval says no once its cap is reached
     canCall?: () => boolean
     // The SDK's retries of a failed call; the eval sets 0, so its cap counts real calls
@@ -82,6 +84,7 @@ export const validationContextFor = (design: DesignRequest): ValidationContext =
                 suppliedText: [...(design.outline ? copyText(design.outline.nodes) : []), ...(design.legacyOutline ? [design.legacyOutline] : [])].join("\n"),
                 width: frameWidth(design.outline),
                 ...(design.outline ? { outlineNodes: nodeIds(design.outline.nodes) } : {}),
+                pageKind: pageKindFor(design) ?? undefined,
             }
         case "refine":
             return {
@@ -93,7 +96,7 @@ export const validationContextFor = (design: DesignRequest): ValidationContext =
                 width: frameWidth(design.outline),
             }
         case "workflow":
-            return { mode: "workflow", previousHtml: design.mainHtml }
+            return { mode: "workflow", previousHtml: design.mainHtml, pageKind: pageKindFor(design) ?? undefined }
         case "repair":
             return {}
     }
@@ -103,7 +106,7 @@ export const validationContextFor = (design: DesignRequest): ValidationContext =
 
 // One call: the design's text with its images resolved as it streams, and a promise that settles
 // once the model says how it finished, rejecting when it didn't finish
-const callModel = (options: GenerateDesignOptions, request: DesignRequest, attachments: DesignAttachment[], attempt: number, retry = false) => {
+const callModel = (options: GenerateDesignOptions, request: DesignRequest, attachments: DesignAttachment[], attempt: number, retry = false, thinkingBudget?: number) => {
     const startedAt = Date.now()
     const { system, text } = designPrompt(request)
     const result = streamText({
@@ -112,7 +115,7 @@ const callModel = (options: GenerateDesignOptions, request: DesignRequest, attac
         messages: [{ role: 'user', content: [{ type: 'text', text }, ...attachments] }],
         temperature: DESIGN_TEMPERATURE,
         maxOutputTokens: DESIGN_MAX_OUTPUT_TOKENS,
-        providerOptions: DESIGN_PROVIDER_OPTIONS,
+        providerOptions: designProviderOptions(thinkingBudget),
         abortSignal: options.abortSignal,
         onError: options.onError,
         ...(options.maxRetries === undefined ? {} : { maxRetries: options.maxRetries }),
@@ -209,6 +212,14 @@ export const cutOff = (html: string) => {
     return false
 }
 
+// Waits `ms`, or less when the request is aborted
+const wait = (ms: number, signal?: AbortSignal) =>
+    new Promise<void>((resolve) => {
+        if (ms <= 0 || signal?.aborted) return resolve()
+        const timer = setTimeout(resolve, ms)
+        signal?.addEventListener("abort", () => { clearTimeout(timer); resolve() }, { once: true })
+    })
+
 // --- Generating a design -----------------------------------------------------------------------
 
 // The design as it streams, then, when a repair beat it, REPLACEMENT_MARK and the repaired design.
@@ -220,8 +231,8 @@ export async function* generateDesign(options: GenerateDesignOptions): AsyncGene
     let attempt = 1
     // One call for the design, streamed as it comes; throws IncompleteDesignError when it stopped early
     // or came back cut off
-    const stream = async function* (retry: boolean) {
-        const call = callModel(options, request, options.attachments, attempt, retry)
+    const stream = async function* (retry: number) {
+        const call = callModel(options, request, options.attachments, attempt, retry > 0, DESIGN_RETRY_THINKING_BUDGETS[retry])
         let text = ''
         for await (const chunk of call.chunks) {
             text += chunk
@@ -232,15 +243,21 @@ export async function* generateDesign(options: GenerateDesignOptions): AsyncGene
         return text
     }
     let html = ''
-    try {
-        html = yield* stream(false)
-    } catch (error) {
-        // Once more, from scratch, before the response breaks off: the client drops what it has
-        if (!(error instanceof IncompleteDesignError) || !options.retry || options.abortSignal?.aborted || options.canCall?.() === false) throw error
-        console.warn(`[design] The design stopped before it was finished (${error.finishReason}); trying once more`)
-        attempt++
-        yield RESTART_MARK
-        html = yield* stream(true)
+    const delays = options.retryDelays ?? DESIGN_RETRY_DELAYS
+    for (let retry = 0; ; retry++) {
+        try {
+            html = yield* stream(retry)
+            break
+        } catch (error) {
+            // Again, from scratch and with less thinking, before the response breaks off: the client drops
+            // what it has. At most twice.
+            if (!(error instanceof IncompleteDesignError) || !options.retry || retry >= delays.length || options.abortSignal?.aborted || options.canCall?.() === false) throw error
+            console.warn(`[design] The design stopped before it was finished (${error.finishReason}); trying again with a thinking budget of ${DESIGN_RETRY_THINKING_BUDGETS[retry + 1]}`)
+            await wait(delays[retry], options.abortSignal)
+            if (options.abortSignal?.aborted) throw error
+            attempt++
+            yield RESTART_MARK
+        }
     }
     if (!html.trim()) return
 

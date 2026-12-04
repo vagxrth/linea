@@ -8,8 +8,8 @@
 //                                           design check, the validator and its one repair call) with
 //                                           EVAL_GOOGLE_API_KEY, which must be set and must not be the
 //                                           app's key. Initial, workflow and refine rounds: a design is
-//                                           one model call, plus one to retry it if it stops early and
-//                                           one to repair it; the SDK retries nothing, so the cap counts
+//                                           one model call, plus up to two to retry it if it stops
+//                                           early and one to repair it; the SDK retries nothing, so the cap counts
 //                                           real calls. Every call is logged
 //                                           with its route, fixture, run, attempt and finish reason, and
 //                                           every design with the validator's issues before and after.
@@ -43,8 +43,8 @@ import { buildImageManifest, designHtmlForPrompt, type ImageManifest } from "@/l
 import { outlineImageSlots, truncateOutline } from "@/lib/wireframe-outline"
 import { EVAL_FIXTURES, type EvalFixture } from "./eval-fixtures"
 
-// A design is at most three calls: the design, one retry if it stopped early, and one repair
-const CALLS_PER_DESIGN = 3
+// A design is at most four calls: the design, two retries if it stops early, and one repair
+const CALLS_PER_DESIGN = 4
 const MAX_REPEAT = 5
 // The most model calls a live run makes, unless --cap says otherwise, and the most --cap allows
 const DEFAULT_CAP = 9
@@ -101,7 +101,7 @@ export const repairOutcome = (check: CheckReport | null, repairFits: boolean) =>
 export const livePlan = (fixtures: number, repeat: number, cap: number) => {
     const designsPerRun = fixtures * 2 + 3
     const designs = designsPerRun * repeat
-    return `Planned: ${designs} designs (${designsPerRun} a run × ${repeat} run${repeat === 1 ? "" : "s"}: initial, then workflow, then refine), one model call each, plus one for a retry and one for a repair: ` +
+    return `Planned: ${designs} designs (${designsPerRun} a run × ${repeat} run${repeat === 1 ? "" : "s"}: initial, then workflow, then refine), one model call each, plus up to two retries and one repair: ` +
         `${designs} to ${designs * CALLS_PER_DESIGN} calls. Cap: ${cap}, so at most ${Math.min(cap, designs * CALLS_PER_DESIGN)} calls are made` +
         `${designs * CALLS_PER_DESIGN > cap ? "; designs past the cap are skipped, and a retry or repair that wouldn't fit isn't made" : ""}.`
 }

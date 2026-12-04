@@ -26,7 +26,7 @@ const outline: FrameOutline = {
 describe("validationContextFor", () => {
     it("gives an initial design the wireframe's own words, and the frame's width", () => {
         const context = validationContextFor({ mode: "initial", contract, manifest, outline, hasWireframe: true })
-        expect(context).toEqual({ mode: "initial", suppliedText: "Explore the menu\nDr. Maria Lopez", width: 940, outlineNodes: ["h", "c", "t"] })
+        expect(context).toEqual({ mode: "initial", suppliedText: "Explore the menu\nDr. Maria Lopez", width: 940, outlineNodes: ["h", "c", "t"], pageKind: "generic" })
         // A phone-sized wireframe still makes a frame 400px wide
         expect(validationContextFor({ mode: "initial", contract, manifest, outline: { ...outline, frame: { ...outline.frame, width: 320 } } }).width).toBe(400)
         expect(validationContextFor({ mode: "initial", contract, manifest, outline: null, legacyOutline: "headline: Fresh plants" }).suppliedText).toBe("headline: Fresh plants")
@@ -39,7 +39,7 @@ describe("validationContextFor", () => {
     })
 
     it("gives a workflow page its main page, whose problems are its own to keep", () => {
-        expect(validationContextFor({ mode: "workflow", contract, manifest, pageType: "Settings", mainHtml: "<div data-generated-ui>main</div>" })).toEqual({ mode: "workflow", previousHtml: "<div data-generated-ui>main</div>" })
+        expect(validationContextFor({ mode: "workflow", contract, manifest, pageType: "Settings", mainHtml: "<div data-generated-ui>main</div>" })).toEqual({ mode: "workflow", previousHtml: "<div data-generated-ui>main</div>", pageKind: "settings" })
     })
 })
 
@@ -116,8 +116,8 @@ describe("the eval's outcomes", () => {
     })
 
     it("plans initial, workflow and refine designs within the cap", () => {
-        expect(livePlan(3, 1, 9)).toBe("Planned: 9 designs (9 a run × 1 run: initial, then workflow, then refine), one model call each, plus one for a retry and one for a repair: 9 to 27 calls. Cap: 9, so at most 9 calls are made; designs past the cap are skipped, and a retry or repair that wouldn't fit isn't made.")
-        expect(livePlan(3, 1, 30)).toBe("Planned: 9 designs (9 a run × 1 run: initial, then workflow, then refine), one model call each, plus one for a retry and one for a repair: 9 to 27 calls. Cap: 30, so at most 27 calls are made.")
+        expect(livePlan(3, 1, 9)).toBe("Planned: 9 designs (9 a run × 1 run: initial, then workflow, then refine), one model call each, plus up to two retries and one repair: 9 to 36 calls. Cap: 9, so at most 9 calls are made; designs past the cap are skipped, and a retry or repair that wouldn't fit isn't made.")
+        expect(livePlan(3, 1, 30)).toBe("Planned: 9 designs (9 a run × 1 run: initial, then workflow, then refine), one model call each, plus up to two retries and one repair: 9 to 36 calls. Cap: 30, so at most 30 calls are made; designs past the cap are skipped, and a retry or repair that wouldn't fit isn't made.")
         expect(livePlan(3, 2, 30)).toContain("18 designs (9 a run × 2 runs")
     })
 })

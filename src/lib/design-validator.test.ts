@@ -5,7 +5,7 @@ import { buildDesignContract } from "./design-contract"
 import { BANNED_PATTERNS, errorCount, touchedBy, issueSummary, REPAIR_LIST_LIMIT, repairProblems, validate, type Issue, type ValidationContext } from "./design-validator"
 import { validationContextFor } from "./design-generation"
 import { buildImageManifest } from "./image-manifest"
-import { DASHBOARD_INITIAL, DASHBOARD_REFINE, DASHBOARD_REPAIRED, LANDING_INITIAL, LANDING_REFINE, RUN2_DASHBOARD_INITIAL, RUN2_DASHBOARD_REFINE, RUN2_LANDING_INITIAL, RUN2_SETTINGS_INITIAL, RUN3_DASHBOARD_INITIAL, RUN3_LANDING_INITIAL, RUN3_SETTINGS_INITIAL, RUN3_WORKFLOW_SETTINGS, SETTINGS_INITIAL } from "./design-validator.fixtures"
+import { DASHBOARD_INITIAL, DASHBOARD_REFINE, DASHBOARD_REPAIRED, LANDING_INITIAL, LANDING_REFINE, RUN2_DASHBOARD_INITIAL, RUN2_DASHBOARD_REFINE, RUN2_LANDING_INITIAL, RUN2_SETTINGS_INITIAL, RUN3_DASHBOARD_INITIAL, RUN3_LANDING_INITIAL, RUN3_SETTINGS_INITIAL, RUN3_WORKFLOW_SETTINGS, RUN4_LANDING_INITIAL, RUN4_SETTINGS_INITIAL, RUN4_WORKFLOW_SETTINGS, SETTINGS_INITIAL } from "./design-validator.fixtures"
 
 const [landingFixture, dashboardFixture, settingsFixture] = EVAL_FIXTURES
 const [landing, dashboard, settings] = EVAL_FIXTURES.map((fixture) => buildDesignContract(fixture.guide))
@@ -47,7 +47,8 @@ describe("the real designs from the live eval on 2026-11-09", () => {
             'Placeholder text "Placeholder for a detailed sales chart." in <p class="t-body c-muted-fg"> in [data-node="chrt01"]. Draw the chart instead: bars built from divs, each a share of the largest, with labels.',
         ])
         expect(ofKind(issues, "inline-svg")).toEqual([expect.objectContaining({ severity: "error", count: 1 })])
-        expect(issues.map((issue) => issue.kind)).toEqual(["contrast", "name", "placeholder", "inline-svg"])
+        // And its nav links' hover:c-secondary-bg and hover:c-secondary-fg, which do nothing
+        expect(issues.map((issue) => issue.kind)).toEqual(["contrast", "name", "placeholder", "inline-svg", "contract-variant", "contract-variant"])
     })
 
     it("dashboard refine: the Delivery Status column beside Status is the one new error", () => {
@@ -56,7 +57,7 @@ describe("the real designs from the live eval on 2026-11-09", () => {
             'Table [data-node="tabl01"] has the columns "Status" and "Delivery Status", which say the same thing. Keep one, and drop the other from the header and every row.',
         ])
         // What the page already had stays, as warnings
-        expect(issues.filter((issue) => issue.severity === "warning").map((issue) => issue.kind)).toEqual(["contrast", "name", "placeholder", "inline-svg"])
+        expect(issues.filter((issue) => issue.severity === "warning").map((issue) => issue.kind)).toEqual(["contrast", "name", "placeholder", "inline-svg", "contract-variant", "contract-variant"])
     })
 
     it("landing: the banned words in its sentences are errors, and one only in a link is a warning", () => {
@@ -302,7 +303,7 @@ describe("the repair request's list, and the logs", () => {
         const issues = check(DASHBOARD_INITIAL)
         const problems = repairProblems(issues)
         expect(problems).toHaveLength(errorCount(issues))
-        expect(problems.map((line) => line.split(" ")[0])).toEqual(["Contrast", "1", "Placeholder", "Made-up"])
+        expect(problems.map((line) => line.split(" ")[0])).toEqual(["Contrast", "hover:c-secondary-bg", "hover:c-secondary-fg", "1", "Placeholder", "Made-up"])
         // A refine's list leaves out what the page already had
         expect(repairProblems(check(DASHBOARD_REFINE, { mode: "refine", previousHtml: DASHBOARD_INITIAL })).some((line) => line.includes("Alice Smith"))).toBe(false)
     })
@@ -316,7 +317,7 @@ describe("the repair request's list, and the logs", () => {
 
     it("summarizes by kind for a log line, with none of the page's words in it", () => {
         const summary = issueSummary(check(DASHBOARD_INITIAL))
-        expect(summary).toEqual({ errors: 4, warnings: 0, kinds: { contrast: 1, "inline-svg": 1, placeholder: 1, name: 1 } })
+        expect(summary).toEqual({ errors: 6, warnings: 0, kinds: { contrast: 1, "contract-variant": 2, "inline-svg": 1, placeholder: 1, name: 1 } })
         expect(JSON.stringify(summary)).not.toMatch(/Alice|Processing|Placeholder for/)
     })
 })
@@ -332,7 +333,7 @@ describe("run 2 of the live eval (027f276)", () => {
     it("dashboard: Customer 1 to 5 is a warning, not an error", () => {
         const numbered = ofKind(check(RUN2_DASHBOARD_INITIAL), "placeholder")
         expect(numbered).toEqual([expect.objectContaining({ key: "placeholder|numbered|customer", severity: "warning", count: 5 })])
-        expect(errors(check(RUN2_DASHBOARD_INITIAL)).map((issue) => issue.kind)).toEqual(["collapsed-height"])
+        expect(errors(check(RUN2_DASHBOARD_INITIAL)).map((issue) => issue.kind)).toEqual(["collapsed-height", "contract-variant"])
     })
 
     it("settings: the Your Name and example.com values left after its repair", () => {
@@ -366,7 +367,7 @@ describe("a refine's carried-over errors", () => {
     it("stay errors in the part the request touches, and are warnings everywhere else", () => {
         const issues = refine(dashboardFixture.refine)
         expect(issues.map((issue) => [issue.kind, issue.severity])).toEqual([
-            ["contrast", "error"], ["name", "error"], ["placeholder", "warning"], ["duplicate-column", "error"], ["inline-svg", "warning"],
+            ["contrast", "error"], ["name", "error"], ["placeholder", "warning"], ["duplicate-column", "error"], ["inline-svg", "warning"], ["contract-variant", "warning"], ["contract-variant", "warning"],
         ])
         expect(issues[0].message).toMatch(/\(It was already there, in the part this request changes\.\)$/)
     })
@@ -491,5 +492,68 @@ describe("form controls", () => {
 
     it("is never an error, so it never costs a repair", () => {
         expect(errors(check(card('<input type="checkbox">'))).filter((issue) => issue.kind === "control")).toEqual([])
+    })
+})
+
+describe("run 4 of the live eval (0f81aac): variants on contract classes", () => {
+    const declare = (html: string) => html.replace("</style>", "[data-generated-ui] { --c-primary: #4F6F52 }\n</style>")
+
+    it("settings: its switches' peer-checked:c-primary-bg is an error, with what to use instead", () => {
+        const [issue, ...others] = ofKind(validate(RUN4_SETTINGS_INITIAL, settings, { mode: "initial" }), "contract-variant")
+        expect(others).toEqual([])
+        expect(issue).toMatchObject({ severity: "error", count: 2, key: "contract-variant|peer-checked:c-primary-bg" })
+        expect(issue.message).toBe('peer-checked:c-primary-bg (2 places) (in [data-node="tgl-1"], [data-node="tgl-2"]) does nothing: Tailwind doesn\'t know the .c-* classes, so its peer-checked: variant never applies. Use peer-checked:!bg-[var(--c-primary)] instead, the ! included, and declare its variable on [data-generated-ui].')
+    })
+
+    it("passes the fix that paints (! and the variable declared), and the landing that has none", () => {
+        const fixed = declare(RUN4_SETTINGS_INITIAL.replaceAll("peer-checked:c-primary-bg", "peer-checked:!bg-[var(--c-primary)]"))
+        expect(validate(fixed, settings, { mode: "initial" }).filter((issue) => issue.kind.startsWith("contract-"))).toEqual([])
+        expect(ofKind(validate(RUN4_LANDING_INITIAL, landing, { mode: "initial" }), "contract-variant")).toEqual([])
+    })
+
+    it("errors on the fix without !, which loses to the track's own c-muted-bg", () => {
+        const [issue] = ofKind(validate(declare(RUN4_SETTINGS_INITIAL.replaceAll("peer-checked:c-primary-bg", "peer-checked:bg-[var(--c-primary)]")), settings, { mode: "initial" }), "contract-variant")
+        expect(issue.message).toBe('peer-checked:bg-[var(--c-primary)] (2 places) (in [data-node="tgl-1"], [data-node="tgl-2"]) never shows: the element\'s own c-muted-bg wins over it, since Tailwind\'s classes sit in a layer. Use peer-checked:!bg-[var(--c-primary)] instead, the ! included.')
+    })
+
+    it("errors on a class-only repair that never declares the variable, with the declaration to add", () => {
+        const classOnly = RUN4_SETTINGS_INITIAL.replaceAll("peer-checked:c-primary-bg", "peer-checked:!bg-[var(--c-primary)]")
+        const [issue] = ofKind(validate(classOnly, settings, { mode: "initial" }), "contract-variable")
+        expect(issue).toMatchObject({ severity: "error", key: "contract-variable|--c-primary" })
+        expect(issue.message).toBe("The page uses var(--c-primary) but its <style> never declares it, so it paints nothing. Add [data-generated-ui] { --c-primary: #4F6F52 } to the <style> block.")
+    })
+
+    it("names the class to use for each kind of contract class, and leaves a variant the page defines itself", () => {
+        const message = (name: string) => ofKind(check(card(`<p class="${name}">A</p>`)), "contract-variant")[0]?.message ?? null
+        expect(message("hover:c-secondary-fg")).toContain("Use hover:!text-[var(--c-secondary-foreground)] instead")
+        expect(message("group-hover:c-bg")).toContain("Use group-hover:!bg-[var(--c-background)] instead")
+        expect(message("focus:c-border")).toContain("Use focus:!border-[var(--c-border)] instead")
+        expect(message("md:c-card-bg")).toContain("Use md:!bg-[var(--c-card)] instead")
+        // Without a .c-* class of its own to lose to, the plain form is fine
+        expect(message("hover:bg-[var(--c-primary)]")).toBeNull()
+        expect(message("c-primary-bg hover:!bg-[var(--c-primary)]")).toBeNull()
+        expect(ofKind(check(card('<style>.peer:checked ~ .peer-checked\\:c-primary-bg { background-color: #0F766E }</style><input type="checkbox" class="peer sr-only"><span class="peer-checked:c-primary-bg">A</span>')), "contract-variant")).toEqual([])
+    })
+})
+
+describe("settings sections", () => {
+    it("warns about run 4's settings: four controls in one card, no section titles", () => {
+        const [issue] = ofKind(validate(RUN4_SETTINGS_INITIAL, settings, { mode: "initial", pageKind: "settings" }), "sections")
+        expect(issue).toMatchObject({ severity: "warning", count: 4 })
+        expect(issue.message).toBe('4 settings controls in one card ([data-node="form01"]) with fewer than 2 section titles. Split them into titled section cards (such as Profile and Notifications), each with an h2 or h3 and a one-line description.')
+    })
+
+    it("passes run 4's workflow settings, with its titled sections, and only checks settings pages", () => {
+        expect(ofKind(validate(RUN4_WORKFLOW_SETTINGS, settings, { mode: "workflow", pageKind: "settings" }), "sections")).toEqual([])
+        expect(ofKind(validate(RUN4_SETTINGS_INITIAL, settings, { mode: "initial", pageKind: "dashboard" }), "sections")).toEqual([])
+    })
+
+    it("counts inputs, selects, text areas and switches, not buttons, and wants two titles", () => {
+        const page = (titles: string, controls: string) => card(`<form>${titles}${controls}<button>Save</button></form>`)
+        const four = '<input id="a"><select id="b"></select><textarea id="c"></textarea><span role="switch" aria-checked="true"></span>'
+        const sections = (html: string) => ofKind(check(html, { mode: "initial", pageKind: "settings" }), "sections")
+        expect(sections(page("<h2>Profile</h2>", four))).toHaveLength(1)
+        expect(sections(page("<h2>Profile</h2><h3>Notifications</h3>", four))).toEqual([])
+        expect(sections(page("", '<input id="a"><input id="b"><input type="hidden"><input type="submit"><button>Go</button>'))).toEqual([])
     })
 })

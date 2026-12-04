@@ -248,7 +248,7 @@ describe("the check, and its one repair", () => {
         expect(repairText).toContain("- Made-up people's names: \"Alice Smith\"")
         expect(repairText).toContain("No images are attached.")
         expect(repairText).toContain(`Page to fix (complete HTML): fix the problems listed above and keep everything else exactly as it is.\n${failing}`)
-        expect(checkLine()).toBe('[design-check] {"mode":"initial","errors":4,"warnings":0,"kinds":{"contrast":1,"inline-svg":1,"placeholder":1,"name":1},"after":{"errors":0,"warnings":0,"kinds":{}},"repair":"kept"}')
+        expect(checkLine()).toBe('[design-check] {"mode":"initial","errors":6,"warnings":0,"kinds":{"contrast":1,"contract-variant":2,"inline-svg":1,"placeholder":1,"name":1},"after":{"errors":0,"warnings":0,"kinds":{}},"repair":"kept"}')
         expect(console.info).toHaveBeenCalledWith(expect.stringMatching(/^\[design\] \{"mode":"repair","attempt":2,"finishReason":"stop"/))
     })
 
@@ -286,7 +286,7 @@ describe("the check, and its one repair", () => {
 
         expect(text).toBe(failing)
         expect(streamText).toHaveBeenCalledTimes(1)
-        expect(checkLine()).toBe('[design-check] {"mode":"initial","errors":4,"warnings":0,"kinds":{"contrast":1,"inline-svg":1,"placeholder":1,"name":1},"repair":"not-sent"}')
+        expect(checkLine()).toBe('[design-check] {"mode":"initial","errors":6,"warnings":0,"kinds":{"contrast":1,"contract-variant":2,"inline-svg":1,"placeholder":1,"name":1},"repair":"not-sent"}')
     })
 
     it("sends a design without errors as it is, after one call", async () => {
@@ -403,13 +403,46 @@ describe("a design that stops before it's finished", () => {
         expect(streamText).toHaveBeenCalledTimes(2)
     })
 
-    it("breaks off when the retry stops early too: never a third try", async () => {
+    it("is tried twice more when it keeps stopping, with less thinking each time, for one credit", async () => {
         charged()
-        modelAnswers([half, "length"], [half, "length"])
+        modelAnswers([half, "unknown"], [half, "unknown"], [inChunks(DASHBOARD_REPAIRED), "stop"])
 
         const response = await streamDesign({ request: request(), cost: 1, design, attachments: [] })
+        const text = await response.text()
 
-        await expect(response.text()).rejects.toThrow()
+        expect(text.split(RESTART_MARK)).toHaveLength(3)
+        expect(await readDesignStream(new Response(text))).toBe(repaired)
+        expect(streamText).toHaveBeenCalledTimes(3)
+        expect(vi.mocked(streamText).mock.calls.map(([call]) => (call.providerOptions as { google: { thinkingConfig: { thinkingBudget: number } } }).google.thinkingConfig.thinkingBudget)).toEqual([4096, 1024, 0])
+        expect(ConsumeCreditsQuery).toHaveBeenCalledTimes(1)
+        expect(designLines().map((line) => /"attempt":(\d)/.exec(line)![1])).toEqual(["1", "2", "3"])
+    })
+
+    it("waits 500ms, then 1500ms, before the retries", async () => {
+        const waits: number[] = []
+        const real = globalThis.setTimeout
+        vi.spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, ms?: number) => {
+            if (ms === 500 || ms === 1500) waits.push(ms)
+            return real(callback, 0)
+        }) as typeof setTimeout)
+        modelAnswers([half, "unknown"], [half, "unknown"], [inChunks(DASHBOARD_REPAIRED), "stop"])
+        for await (const chunk of generateDesign({ model: { modelId: "gemini-2.5-flash" } as never, design, attachments: [], repair: false, retry: true })) void chunk
+        expect(waits).toEqual([500, 1500])
+        vi.mocked(globalThis.setTimeout).mockRestore()
+    })
+
+    it("breaks off when all three attempts stop early: never a fourth", async () => {
+        modelAnswers([half, "length"], [half, "length"], [half, "length"])
+        const generator = generateDesign({ model: { modelId: "gemini-2.5-flash" } as never, design, attachments: [], repair: true, retry: true, retryDelays: [0, 0] })
+        await expect((async () => { for await (const chunk of generator) void chunk })()).rejects.toThrow(IncompleteDesignError)
+        expect(streamText).toHaveBeenCalledTimes(3)
+    })
+
+    it("stops retrying once the caller has no call to spare, as the eval's cap does", async () => {
+        let left = 1
+        modelAnswers([half, "unknown"], [half, "unknown"])
+        const generator = generateDesign({ model: { modelId: "gemini-2.5-flash" } as never, design, attachments: [], repair: true, retry: true, retryDelays: [0, 0], canCall: () => left-- > 0 })
+        await expect((async () => { for await (const chunk of generator) void chunk })()).rejects.toThrow(IncompleteDesignError)
         expect(streamText).toHaveBeenCalledTimes(2)
     })
 

@@ -11,7 +11,7 @@ import { clipText, describeElement, elementChildren, elementsOf, isWithin, neare
 // the same issues. An error is worth one repair call (src/lib/design-generation.ts); a warning is
 // only reported.
 
-export type IssueKind = "contrast" | "color" | "copy" | "name" | "placeholder" | "duplicate-column" | "image-size" | "collapsed-height" | "inline-svg" | "data-node" | "control"
+export type IssueKind = "contrast" | "color" | "copy" | "name" | "placeholder" | "duplicate-column" | "image-size" | "collapsed-height" | "inline-svg" | "data-node" | "control" | "contract-variant" | "contract-variable" | "sections"
 
 export type Issue = {
     kind: IssueKind
@@ -42,6 +42,8 @@ export type ValidationContext = {
     request?: string
     // An initial design's wireframe node ids, which its elements carry as data-node
     outlineNodes?: string[]
+    // The kind of page the request builds (src/lib/design-request.ts pageKindFor), when it has one
+    pageKind?: "landing" | "dashboard" | "settings" | "profile" | "generic"
 }
 
 export const DEFAULT_FRAME_WIDTH = 1280
@@ -774,6 +776,161 @@ const controlIssues = (page: Page): Issue[] => {
     }]
 }
 
+// --- Variants on contract classes --------------------------------------------------------------------
+
+// The variable a contract class's color is in, for a variant to use: c-primary-bg is bg-[var(--c-primary)]
+const variableFor = (contractClass: string) => {
+    const match = /^c-(.+?)(?:-(bg|fg))?$/.exec(contractClass)
+    if (!match) return null
+    const [, role, side] = match
+    if (contractClass === "c-bg") return "bg-[var(--c-background)]"
+    if (contractClass === "c-fg") return "text-[var(--c-foreground)]"
+    if (role === "border") return "border-[var(--c-border)]"
+    if (role === "ring") return "ring-[var(--c-ring)]"
+    if (role === "input") return "bg-[var(--c-input)]"
+    return side === "fg" ? `text-[var(--c-${role}-foreground)]` : `bg-[var(--c-${role})]`
+}
+
+// A Tailwind variant on a .c-* class (peer-checked:c-primary-bg, hover:c-secondary-bg) does nothing:
+// Tailwind compiles only the classes it knows, and the page's <style> defines .c-primary-bg for the
+// plain class alone. Run 4's settings switches stayed pale when on because of it.
+const contractVariantIssues = (page: Page): Issue[] => {
+    const css = page.sheet.written.map((declaration) => declaration.selector.replace(/\\/g, "")).join("\n")
+    const groups = new Map<string, HtmlElement[]>()
+    for (const node of page.all) {
+        for (const name of node.classes) {
+            const parts = splitOutside(name, ":")
+            const base = (parts.pop() ?? "").replace(/^!|!$/g, "")
+            if (parts.length === 0 || !/^c-[a-z]+(?:-[a-z]+)*$/.test(base)) continue
+            // A page may define the variant itself (.peer:checked ~ .peer-checked\:c-primary-bg)
+            if (css.includes(`.${name}`)) continue
+            groups.set(name, [...(groups.get(name) ?? []), node])
+        }
+    }
+    return [...groups.entries()].map(([name, nodes]) => {
+        const parts = splitOutside(name, ":")
+        const base = parts.pop()!
+        const instead = variableFor(base)
+        return {
+            kind: "contract-variant",
+            severity: "error",
+            key: `contract-variant|${name}`,
+            count: nodes.length,
+            regions: regionsOf(nodes),
+            message: `${name}${places(nodes.length)} (in ${[...new Set(nodes.map((node) => nearestLandmark(node) ?? describeElement(node)))].slice(0, 3).join(", ")}) does nothing: Tailwind doesn't know the .c-* classes, so its ${parts.join(":")}: variant never applies.${instead ? ` Use ${parts.join(":")}:!${instead} instead, the ! included, and declare its variable on [data-generated-ui].` : ""}`,
+        } satisfies Issue
+    })
+}
+
+// What a contract class sets, as the utility kind that competes with it: c-muted-bg and bg-[…]
+const contractSide = (name: string) => (/^c-(?:.+-)?fg$/.test(name) ? "text" : /^c-border$/.test(name) ? "border" : /^c-(?:.+-)?bg$/.test(name) ? "bg" : null)
+
+// A variant with the contract's variable but no ! (peer-checked:bg-[var(--c-primary)]) loses to the
+// element's own .c-* class for the same property: that's unlayered CSS, and Tailwind's classes sit in a
+// layer, so an "on" switch still shows its c-muted-bg. Checked in a real browser by
+// design-frame.render.test.ts.
+const layeredVariantIssues = (page: Page): Issue[] => {
+    const groups = new Map<string, { nodes: HtmlElement[]; against: string }>()
+    for (const node of page.all) {
+        const sides = new Map<string, string>()
+        for (const name of node.classes) {
+            const side = contractSide(name)
+            if (side) sides.set(side, name)
+        }
+        for (const name of node.classes) {
+            const parts = splitOutside(name, ":")
+            const base = parts.pop() ?? ""
+            if (parts.length === 0 || base.startsWith("!") || base.endsWith("!")) continue
+            const side = /^(bg|text|border)-\[(?:color:)?var\(--c-[a-z-]+\)\]$/.exec(base)?.[1]
+            const against = side ? sides.get(side) : undefined
+            if (!against) continue
+            const group = groups.get(name) ?? { nodes: [], against }
+            group.nodes.push(node)
+            groups.set(name, group)
+        }
+    }
+    return [...groups.entries()].map(([name, { nodes, against }]) => {
+        const parts = splitOutside(name, ":")
+        const base = parts.pop()!
+        return {
+            kind: "contract-variant",
+            severity: "error",
+            key: `contract-variant|${name}`,
+            count: nodes.length,
+            regions: regionsOf(nodes),
+            message: `${name}${places(nodes.length)} (in ${[...new Set(nodes.map((node) => nearestLandmark(node) ?? describeElement(node)))].slice(0, 3).join(", ")}) never shows: the element's own ${against} wins over it, since Tailwind's classes sit in a layer. Use ${parts.join(":")}:!${base} instead, the ! included.`,
+        } satisfies Issue
+    })
+}
+
+// The contract's role for a variable: --c-primary-foreground is primaryForeground
+const roleOfVariable = (variable: string) => variable.replace(/^--c-/, "").replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase())
+
+// A var(--c-…) the page's <style> never declares paints nothing: the prompt asks for the contract's
+// colors as variables on [data-generated-ui], and a repair that only fixes the classes would leave
+// the switch pale again
+const contractVariableIssues = (page: Page, contract: DesignContract): Issue[] => {
+    const declared = new Set(page.sheet.written.map((declaration) => declaration.property).filter((property) => property.startsWith("--c-")))
+    const used = new Map<string, HtmlElement[]>()
+    for (const node of page.all) {
+        const text = [...node.classes, node.attributes.get("style") ?? ""].join(" ")
+        for (const match of text.matchAll(/var\((--c-[a-z-]+)/g)) used.set(match[1], [...(used.get(match[1]) ?? []), node])
+    }
+    for (const declaration of page.sheet.written) {
+        for (const match of declaration.value.matchAll(/var\((--c-[a-z-]+)/g)) if (!used.has(match[1])) used.set(match[1], [])
+    }
+    const missing = [...used.keys()].filter((variable) => !declared.has(variable)).sort()
+    if (missing.length === 0) return []
+    const colors = contract.colors as Record<string, string>
+    const declarations = missing.map((variable) => `${variable}: ${colors[roleOfVariable(variable)] ?? "<the contract's color>"}`)
+    const nodes = missing.flatMap((variable) => used.get(variable) ?? [])
+    return [{
+        kind: "contract-variable",
+        severity: "error",
+        key: `contract-variable|${missing.join("|")}`,
+        count: missing.length,
+        regions: regionsOf(nodes),
+        message: `The page uses ${missing.map((variable) => `var(${variable})`).join(", ")} but its <style> never declares ${missing.length === 1 ? "it" : "them"}, so ${missing.length === 1 ? "it paints" : "they paint"} nothing. Add [data-generated-ui] { ${declarations.join("; ")} } to the <style> block.`,
+    }]
+}
+
+// --- Settings sections --------------------------------------------------------------------------
+
+const CONTROL_TAGS = new Set(["select", "textarea"])
+const isControl = (node: HtmlElement) =>
+    CONTROL_TAGS.has(node.tag) || node.attributes.get("role") === "switch" ||
+    (node.tag === "input" && !/^(hidden|submit|button|reset|image)$/i.test(node.attributes.get("type") ?? "text"))
+
+// A settings page whose controls sit in one card with fewer than two titled sections reads as a dump
+// of fields: the recipe asks for Profile, Notifications and the like, each with its title
+const sectionIssues = (page: Page, context: ValidationContext): Issue[] => {
+    if (context.pageKind !== "settings") return []
+    const cards = page.all.filter((node) => node.classes.includes("c-card-bg") || node.tag === "form")
+    const crowded = cards.filter((card) => {
+        const inside = elementsOf(card)
+        const controls = inside.filter(isControl).length
+        const headings = inside.filter((node) => /^h[2-4]$/.test(node.tag)).length
+        return controls >= 4 && headings < 2
+    })
+    // The innermost: a form inside a card is the one to split
+    const holds = (outer: HtmlElement, inner: HtmlElement) => {
+        for (let at = inner.parent; at; at = at.parent) if (at === outer) return true
+        return false
+    }
+    const innermost = crowded.filter((card) => !crowded.some((other) => other !== card && holds(card, other)))
+    if (innermost.length === 0) return []
+    const card = innermost[0]
+    const controls = elementsOf(card).filter(isControl).length
+    return [{
+        kind: "sections",
+        severity: "warning",
+        key: "sections",
+        count: controls,
+        regions: regionsOf([card]),
+        message: `${controls} settings controls in one card (${nearestLandmark(card) ?? describeElement(card)}) with fewer than 2 section titles. Split them into titled section cards (such as Profile and Notifications), each with an h2 or h3 and a one-line description.`,
+    }]
+}
+
 // --- Inline SVG --------------------------------------------------------------------------------
 
 const svgIssues = (page: Page): Issue[] => {
@@ -807,6 +964,10 @@ const findIssues = (html: string, contract: DesignContract, context: ValidationC
         ...svgIssues(page),
         ...dataNodeIssues(page, context),
         ...controlIssues(page),
+        ...contractVariantIssues(page),
+        ...layeredVariantIssues(page),
+        ...contractVariableIssues(page, contract),
+        ...sectionIssues(page, context),
     ]
 }
 
@@ -830,7 +991,7 @@ export const errorCount = (issues: Issue[]) => issues.filter((issue) => issue.se
 // The errors as the repair request lists them, one per line, most important first
 export const REPAIR_LIST_LIMIT = 20
 
-const KIND_ORDER: IssueKind[] = ["contrast", "duplicate-column", "image-size", "collapsed-height", "inline-svg", "data-node", "placeholder", "name", "copy", "color", "control"]
+const KIND_ORDER: IssueKind[] = ["contrast", "duplicate-column", "image-size", "collapsed-height", "contract-variant", "contract-variable", "inline-svg", "data-node", "placeholder", "name", "copy", "color", "control", "sections"]
 
 export const repairProblems = (issues: Issue[]) => {
     const errors = issues
