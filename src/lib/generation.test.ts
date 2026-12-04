@@ -7,7 +7,7 @@ import { EVAL_FIXTURES } from "../../scripts/eval-fixtures"
 import { buildDesignContract } from "./design-contract"
 import { DESIGN_MAX_OUTPUT_TOKENS, designPrompt, type DesignRequest } from "./design-request"
 import { DESIGN_STREAM_HEADERS, finalDesign, readDesignStream, REPLACEMENT_MARK, RESTART_MARK } from "./design-stream"
-import { generateDesign } from "./design-generation"
+import { classifyProviderError, generateDesign, MAX_RETRY_AFTER, ProviderCallError } from "./design-generation"
 import { DASHBOARD_INITIAL, DASHBOARD_REPAIRED } from "./design-validator.fixtures"
 import { validate } from "./design-validator"
 import {
@@ -451,6 +451,232 @@ describe("a design that stops before it's finished", () => {
         const generator = generateDesign({ model: { modelId: "gemini-2.5-flash" } as never, design, attachments: [], repair: true, retry: true, canCall: () => false })
         await expect((async () => { for await (const chunk of generator) void chunk })()).rejects.toThrow(IncompleteDesignError)
         expect(streamText).toHaveBeenCalledTimes(1)
+    })
+})
+
+// A call the provider fails, as the AI SDK reports one with no retries of its own: the error goes to
+// onError, the text stream ends with nothing, and finishReason rejects because there was no output
+const providerError = (statusCode: number | null, extra: Record<string, unknown> = {}) =>
+    statusCode === null
+        ? Object.assign(new TypeError("fetch failed"), extra)
+        : Object.assign(new Error(statusCode === 400 ? "Request contains an invalid argument." : "The model is overloaded. Please try again later."), { name: "AI_APICallError", statusCode, isRetryable: statusCode !== 400, ...extra })
+const modelFails = (error: unknown) =>
+    vi.mocked(streamText).mockImplementationOnce(((call: { onError?: (event: { error: unknown }) => void }) => {
+        call.onError?.({ error })
+        const finishReason = Promise.reject(Object.assign(new Error("No output generated. Check the stream for errors."), { name: "AI_NoOutputGeneratedError" }))
+        finishReason.catch(() => {})
+        return {
+            textStream: (async function* () {})(),
+            finishReason,
+            totalUsage: Promise.resolve(undefined),
+        } as unknown as ReturnType<typeof streamText>
+    }) as never)
+
+// A call the provider fails after sending part of the design: as with the SDK, it finishes "error" once
+// the stream has ended
+const failsPartway = (chunks: string[]) =>
+    vi.mocked(streamText).mockImplementationOnce(((call: { onError?: (event: { error: unknown }) => void }) => {
+        let ended!: (reason: string) => void
+        const finishReason = new Promise<string>((resolve) => (ended = resolve))
+        return {
+            textStream: (async function* () { yield* chunks; call.onError?.({ error: providerError(503) }); ended("error") })(),
+            finishReason,
+            totalUsage: Promise.resolve(undefined),
+        } as unknown as ReturnType<typeof streamText>
+    }) as never)
+
+describe("a call the model's provider fails", () => {
+    const contract = buildDesignContract(EVAL_FIXTURES[1].guide)
+    const manifest = buildImageManifest([])
+    const colors = { fill: contract.colors.muted, ink: contract.colors.mutedForeground }
+    const design: DesignRequest = { mode: "initial", contract, manifest, outline: null, hasWireframe: true }
+    const request = () => new Request("http://localhost/api/generate", { method: "POST", headers: DESIGN_STREAM_HEADERS })
+    const repaired = resolveDesignHtml(DASHBOARD_REPAIRED, manifest, colors)
+    const charged = () => vi.mocked(ConsumeCreditsQuery).mockResolvedValue({ ok: true, balance: 3 } as Awaited<ReturnType<typeof ConsumeCreditsQuery>>)
+    const designLines = () => vi.mocked(console.info).mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith("[design] ")).map((line) => JSON.parse(line.slice(9)))
+    const quick = { model: { modelId: "gemini-2.5-flash" } as never, design, attachments: [], repair: false, retry: true, retryDelays: [0, 0] as const }
+    const drain = async (generator: AsyncGenerator<string>) => { let text = ""; for await (const chunk of generator) text += chunk; return text }
+
+    beforeEach(() => vi.spyOn(console, "info").mockImplementation(() => {}))
+
+    it("a 503, then a design: one design, one credit, both attempts logged, and no restart since nothing was sent", async () => {
+        charged()
+        modelFails(providerError(503))
+        modelAnswers([inChunks(DASHBOARD_REPAIRED), "stop"])
+
+        const response = await streamDesign({ request: request(), cost: 1, design, attachments: [] })
+        const text = await response.text()
+
+        expect(response.status).toBe(200)
+        expect(text).toBe(repaired)
+        expect(streamText).toHaveBeenCalledTimes(2)
+        expect(ConsumeCreditsQuery).toHaveBeenCalledTimes(1)
+        expect(designLines().map(({ attempt, retry, finishReason, error }) => ({ attempt, retry, finishReason, error }))).toEqual([
+            { attempt: 1, retry: undefined, finishReason: "no-output", error: "http 503" },
+            { attempt: 2, retry: true, finishReason: "stop", error: undefined },
+        ])
+        // The same thinking budget: a provider's failure isn't the design being too long
+        expect(vi.mocked(streamText).mock.calls.map(([call]) => (call.providerOptions as { google: { thinkingConfig: { thinkingBudget: number } } }).google.thinkingConfig.thinkingBudget)).toEqual([4096, 4096])
+        // The app counts its own retries, so the SDK makes none
+        expect(vi.mocked(streamText).mock.calls.map(([call]) => call.maxRetries)).toEqual([0, 0])
+    })
+
+    it("a 400 fails at once: one attempt, no credit, the error shown", async () => {
+        charged()
+        modelFails(providerError(400))
+
+        const response = await streamDesign({ request: request(), cost: 1, design, attachments: [] })
+
+        expect(response.status).toBe(502)
+        expect(await response.json()).toEqual({ error: "Generation failed", details: "The model returned no output. No credits were used." })
+        expect(streamText).toHaveBeenCalledTimes(1)
+        expect(ConsumeCreditsQuery).not.toHaveBeenCalled()
+        expect(designLines()).toEqual([expect.objectContaining({ attempt: 1, finishReason: "no-output", error: "http 400" })])
+    })
+
+    it("three 503s: three attempts, never a fourth, then a clean error and no credit", async () => {
+        charged()
+        modelFails(providerError(503))
+        modelFails(providerError(503))
+        modelFails(providerError(503))
+
+        const response = await streamDesign({ request: request(), cost: 1, design, attachments: [] })
+
+        expect(response.status).toBe(502)
+        expect(await response.json()).toEqual({ error: "Generation failed", details: "The model returned no output. No credits were used." })
+        expect(streamText).toHaveBeenCalledTimes(3)
+        expect(ConsumeCreditsQuery).not.toHaveBeenCalled()
+        expect(designLines().map(({ attempt, error }) => [attempt, error])).toEqual([[1, "http 503"], [2, "http 503"], [3, "http 503"]])
+    })
+
+    it("waits 500ms then 1500ms plus jitter, or a 429's longer Retry-After", async () => {
+        const waits: number[] = []
+        const real = globalThis.setTimeout
+        vi.spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, ms?: number) => {
+            if ((ms ?? 0) >= 500) waits.push(ms!)
+            return real(callback, 0)
+        }) as typeof setTimeout)
+        modelFails(providerError(503))
+        modelFails(providerError(429, { responseHeaders: { "retry-after": "4" } }))
+        modelAnswers([inChunks(DASHBOARD_REPAIRED), "stop"])
+        await drain(generateDesign({ ...quick, retryDelays: undefined, retryJitter: () => 120 }))
+        expect(waits).toEqual([620, 4000])
+        vi.mocked(globalThis.setTimeout).mockRestore()
+    })
+
+    it("shares the three attempts with a design that stops early: a cut-off design, then a 503, then one more, and no fourth", async () => {
+        const half = inChunks(DASHBOARD_REPAIRED).slice(0, 3)
+        modelAnswers([half, "unknown"])
+        modelFails(providerError(503))
+        modelFails(providerError(503))
+        await expect(drain(generateDesign(quick))).rejects.toThrow(ProviderCallError)
+        expect(streamText).toHaveBeenCalledTimes(3)
+        // Less thinking after the early stop, and kept for the provider's retry
+        expect(vi.mocked(streamText).mock.calls.map(([call]) => (call.providerOptions as { google: { thinkingConfig: { thinkingBudget: number } } }).google.thinkingConfig.thinkingBudget)).toEqual([4096, 1024, 1024])
+    })
+
+    it("restarts the client's copy when the provider fails partway, and only then", async () => {
+        const half = inChunks(DASHBOARD_REPAIRED).slice(0, 3)
+        failsPartway(half)
+        modelAnswers([inChunks(DASHBOARD_REPAIRED), "stop"])
+        const text = await drain(generateDesign(quick))
+        expect(text.split(RESTART_MARK)).toHaveLength(2)
+        expect(finalDesign(text)).toBe(repaired)
+    })
+
+    it("isn't retried for a client that can't restart, once part of the design went out", async () => {
+        const half = inChunks(DASHBOARD_REPAIRED).slice(0, 3)
+        failsPartway(half)
+        await expect(drain(generateDesign({ ...quick, retry: false }))).rejects.toThrow(ProviderCallError)
+        expect(streamText).toHaveBeenCalledTimes(1)
+    })
+
+    it("is tried again before anything is sent even for a client that can't restart", async () => {
+        modelFails(providerError(500))
+        modelAnswers([inChunks(DASHBOARD_REPAIRED), "stop"])
+        expect(finalDesign(await drain(generateDesign({ ...quick, retry: false })))).toBe(repaired)
+        expect(streamText).toHaveBeenCalledTimes(2)
+    })
+
+    it("isn't retried for a safety block, whether it's thrown or a content-filter finish", async () => {
+        modelFails(Object.assign(new Error("Response was blocked due to SAFETY"), { name: "AI_APICallError", statusCode: 200 }))
+        await expect(drain(generateDesign(quick))).rejects.toThrow(ProviderCallError)
+        modelAnswers([inChunks(DASHBOARD_REPAIRED).slice(0, 2), "content-filter"])
+        await expect(drain(generateDesign(quick))).rejects.toThrow(IncompleteDesignError)
+        expect(streamText).toHaveBeenCalledTimes(2)
+    })
+
+    it("tries an early stop that sent nothing again, even for a client that can't restart", async () => {
+        modelAnswers([[], "unknown"], [inChunks(DASHBOARD_REPAIRED), "stop"])
+        const text = await drain(generateDesign({ ...quick, retry: false }))
+        expect(text).toBe(repaired)
+        expect(text).not.toContain(RESTART_MARK)
+        expect(streamText).toHaveBeenCalledTimes(2)
+    })
+
+    it("tries a repair the provider failed once more, within the caller's calls", async () => {
+        const first = inChunks(DASHBOARD_INITIAL)
+        modelAnswers([first, "stop"])
+        modelFails(providerError(503))
+        modelAnswers([inChunks(DASHBOARD_REPAIRED), "stop"])
+        const text = await drain(generateDesign({ ...quick, repair: true }))
+        expect(finalDesign(text)).toBe(repaired)
+        expect(streamText).toHaveBeenCalledTimes(3)
+
+        vi.mocked(streamText).mockReset()
+        let left = 1
+        modelAnswers([first, "stop"])
+        modelFails(providerError(503))
+        // The cap leaves the repair its one call and no retry: the first design stands
+        const capped = await drain(generateDesign({ ...quick, repair: true, canCall: () => left-- > 0 }))
+        expect(finalDesign(capped)).toBe(resolveDesignHtml(DASHBOARD_INITIAL, manifest, colors))
+        expect(streamText).toHaveBeenCalledTimes(2)
+    })
+
+    it("stops at the eval's cap", async () => {
+        let left = 1
+        modelFails(providerError(503))
+        modelFails(providerError(503))
+        await expect(drain(generateDesign({ ...quick, canCall: () => left-- > 0 }))).rejects.toThrow(ProviderCallError)
+        expect(streamText).toHaveBeenCalledTimes(2)
+    })
+})
+
+describe("classifyProviderError", () => {
+    it("retries 503, 429, 500, network errors and no output; not 400 or a safety block", () => {
+        const read = (error: unknown) => { const { reason, retryable } = classifyProviderError(error); return [reason, retryable] }
+        expect(read(providerError(503))).toEqual(["http 503", true])
+        expect(read(providerError(500))).toEqual(["http 500", true])
+        expect(read(providerError(429))).toEqual(["http 429", true])
+        expect(read(providerError(400))).toEqual(["http 400", false])
+        expect(read(providerError(null))).toEqual(["network", true])
+        expect(read(Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }))).toEqual(["network", true])
+        expect(read(undefined)).toEqual(["no output", true])
+        expect(read(Object.assign(new Error("No output generated."), { name: "AI_NoOutputGeneratedError" }))).toEqual(["no output", true])
+        expect(read(Object.assign(new Error("Failed after 3 attempts."), { name: "AI_RetryError", lastError: providerError(503) }))).toEqual(["http 503", true])
+        expect(read(Object.assign(new Error("Candidate was blocked due to PROHIBITED_CONTENT"), { statusCode: 200 }))).toEqual(["safety block", false])
+        expect(read(new RangeError("something else"))).toEqual(["error: something else", false])
+    })
+
+    it("goes by the status before the body: a 429 or 503 that says blocked still retries, a 400 that says safety doesn't", () => {
+        const read = (error: unknown) => { const { reason, retryable } = classifyProviderError(error); return [reason, retryable] }
+        expect(read(providerError(429, { message: "Quota exceeded; requests blocked for this project", responseBody: '{"error":{"status":"RESOURCE_EXHAUSTED"}}' }))).toEqual(["http 429", true])
+        expect(read(providerError(503, { responseBody: "safety service overloaded" }))).toEqual(["http 503", true])
+        expect(read(providerError(400, { message: "Request blocked: SAFETY" }))).toEqual(["http 400", false])
+        expect(read(providerError(408))).toEqual(["http 408", true])
+        expect(read(providerError(409))).toEqual(["http 409", true])
+        expect(read(providerError(404))).toEqual(["http 404", false])
+        // Without a status, a safety block isn't retried
+        expect(read(new Error("Candidate was blocked due to SAFETY"))).toEqual(["safety block", false])
+    })
+
+    it("reads a 429's Retry-After in seconds, ms or as a date, and caps it", () => {
+        expect(classifyProviderError(providerError(429, { responseHeaders: { "Retry-After": "2" } })).retryAfterMs).toBe(2000)
+        expect(classifyProviderError(providerError(429, { responseHeaders: { "retry-after-ms": "750" } })).retryAfterMs).toBe(750)
+        expect(classifyProviderError(providerError(429, { responseHeaders: { "retry-after": "600" } })).retryAfterMs).toBe(MAX_RETRY_AFTER)
+        const soon = new Date(Date.now() + 3_000).toUTCString()
+        expect(classifyProviderError(providerError(429, { responseHeaders: { "retry-after": soon } })).retryAfterMs).toBeGreaterThan(1_000)
+        expect(classifyProviderError(providerError(503, { responseHeaders: { "retry-after": "5" } })).retryAfterMs).toBeUndefined()
     })
 })
 

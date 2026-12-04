@@ -8,10 +8,12 @@
 //                                           design check, the validator and its one repair call) with
 //                                           EVAL_GOOGLE_API_KEY, which must be set and must not be the
 //                                           app's key. Initial, workflow and refine rounds: a design is
-//                                           one model call, plus up to two to retry it if it stops
-//                                           early and one to repair it; the SDK retries nothing, so the cap counts
-//                                           real calls. Every call is logged
-//                                           with its route, fixture, run, attempt and finish reason, and
+//                                           one model call, plus up to two to retry it (if it stops
+//                                           early, or the provider fails it with a 503, 429, 5xx,
+//                                           network error or no output) and one to repair it. The SDK
+//                                           retries nothing; every HTTP request counts against the cap.
+//                                           Every call is logged with its route, fixture, run, attempt,
+//                                           finish reason and, for a failed call, its reason, and
 //                                           every design with the validator's issues before and after.
 //   --cap <n>                               With --live: the most model calls it makes, 9 unless set, at
 //                                           most 30. The planned count is printed before any call. A
@@ -27,7 +29,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { buildDesignContract, contractCorrections, type DesignContract } from "@/lib/design-contract"
-import { generateDesign, IncompleteDesignError, type AttemptReport, type CheckReport } from "@/lib/design-generation"
+import { generateDesign, IncompleteDesignError, ProviderCallError, type AttemptReport, type CheckReport } from "@/lib/design-generation"
 import {
     DESIGN_MAX_OUTPUT_TOKENS,
     DESIGN_MODEL_ID,
@@ -209,7 +211,7 @@ const live = async (prepared: Prepared[], out: string | null, repeat: number, ca
                 maxRetries: 0,
                 onAttempt: (report) => {
                     attempts.push(report)
-                    console.log(JSON.stringify({ call: calls, route, fixture, run: number, attempt: report.attempt, ...(report.retry ? { retry: true } : {}), mode: report.mode, finishReason: report.finishReason, ms: report.ms, usage: report.usage }))
+                    console.log(JSON.stringify({ call: calls, route, fixture, run: number, attempt: report.attempt, ...(report.retry ? { retry: true } : {}), mode: report.mode, finishReason: report.finishReason, ...(report.error ? { reason: report.error } : {}), ms: report.ms, usage: report.usage }))
                 },
                 onCheck: (report) => {
                     check = report
@@ -218,7 +220,7 @@ const live = async (prepared: Prepared[], out: string | null, repeat: number, ca
                 text += chunk
             }
         } catch (error) {
-            const reason = error instanceof IncompleteDesignError ? `incomplete (${error.finishReason})` : error instanceof Error ? error.message : String(error)
+            const reason = error instanceof IncompleteDesignError ? `incomplete (${error.finishReason})` : error instanceof ProviderCallError ? `provider (${error.reason}${error.retryable ? ", after the retries" : ", not retried"})` : error instanceof Error ? error.message : String(error)
             console.log(JSON.stringify({ design: name, route, error: reason, calls: attempts.length }))
             outcomes.push({ design: label, route, run: number, calls: attempts.length, errorsBefore: null, errorsAfter: null, repair: "incomplete" })
             return null

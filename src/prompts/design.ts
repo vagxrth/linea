@@ -146,6 +146,8 @@ The request includes a page's complete HTML and the problems an automatic check 
 - A duplicate table column comes out of the header and out of every row.
 - An image box without a fixed shape gets an aspect-[w/h] class and c-muted-bg.
 - An inline <svg> becomes a short text label or a Unicode symbol; an SVG chart becomes bars built from divs.
+- A browser checkbox or radio is restyled in place, never removed or rebuilt: add accent-[var(--c-primary)] to it (and declare --c-primary on [data-generated-ui] if the <style> lacks it), keeping its id, data-node, name, checked state and label.
+- The .c-* classes are plain CSS outside Tailwind's layers, so they beat Tailwind's classes on the same element: a state or screen-size color that must win over one (an "on" switch over its c-muted-bg) takes a leading !, as in peer-checked:!bg-[var(--c-primary)].
 - Return the whole page with the fixes applied.`,
 }
 
@@ -183,14 +185,17 @@ export type PageKind = "landing" | "dashboard" | "settings" | "profile" | "gener
 export const PAGE_KINDS: PageKind[] = ["landing", "dashboard", "settings", "profile", "generic"]
 
 export const PAGE_RECIPES: Record<PageKind, string> = {
-    landing: `- The hero makes one specific claim (what it is, for whom) and backs it with proof that's a fact about the product: what ships, how many kinds, a guarantee or delivery time, or a row of partner names. Never a made-up rating, customer count or quote.
-- At least one section breaks from a 3-up card grid where the wireframe leaves room: a split row (text beside an image), a stat strip of product facts, or a testimonial slot with neutral text ("Customer quote").
+    landing: `- The hero makes one specific claim (what it is, for whom) and backs it with proof that's a fact about the product: what ships, what it's made of, how it arrives, or a row of partner names. Never a made-up rating, customer count, figure or quote.
+- Numbers in proof come only from the brief or the wireframe. With none given, the proof has no numerals at all: no "10k+ customers", "98%", "4.9 stars" or "500 kinds".
+- At least one section breaks from a 3-up card grid where the wireframe leaves room: a split row (text beside an image), a row of three checklist claims, or a testimonial slot with neutral text ("Customer quote").
 - Feature copy names concrete things (plant names, materials, sizes, delivery days), one short sentence each.
-- Keep every wireframe box. Then, if the wireframe doesn't have them, add below the drawn region, in this order: one concrete proof band (a strip of three figures about the product itself, such as kinds stocked, days to deliver and a guarantee period; a customer-quote slot in neutral text, "Customer quote"; or a row of partner names), never a vague "trusted by" line, an offer or pricing section (what's sold and from what price), a closing call to action that repeats the main button, and a footer with the brand, a few links and contact details.`,
+- Keep every wireframe box. Then, if the wireframe doesn't have them, add below the drawn region, in this order: one concrete proof band (figures only if the brief or the wireframe gives them; with none, qualitative proof: a short testimonial slot in neutral text, "Customer quote"; a row of customer or partner names; or three checklist claims with no numerals), never a vague "trusted by" line, an offer or pricing section (what's sold and from what price), a closing call to action that repeats the main button, and a footer with the brand, a few links and contact details.`,
     dashboard: `- KPI cards: a label, the figure, and a delta with its direction ("+12% vs last month", "↓ 3 from last week") in c-muted-fg.
 - A real chart: bars built from divs with the value above or beside each bar and labels on the axis (months, days), in a row with a fixed height.
 - Table rows with varied, realistic sample data: customers are made-up company names (Northwind Traders, Bluebird Bakery, Harbor & Pine), never a person's name or "Customer 1"; amounts, dates and statuses differ row to row.
-- On small screens: a sidebar hidden there (hidden md:flex) comes with a compact top bar or a horizontal nav strip (md:hidden) carrying the same links, and wide tables sit in overflow-x-auto, so nothing is cut off.`,
+- On small screens: a sidebar hidden there (hidden md:flex) comes with a compact top bar or a horizontal nav strip (md:hidden) carrying the same links.
+- Every table that can be wider than a 390px phone is built as: an outer div with relative, holding an inner div with overflow-x-auto that holds the table, and the right-edge fade as the inner div's sibling (an absolute inset-y-0 right-0 w-8 pointer-events-none strip, bg-gradient-to-l from-[var(--c-card)] to-transparent, md:hidden), never inside the scroller, so the fade stays pinned while the table scrolls and no column is clipped at 390px.
+- Header chips, tabs and filters beside a chart's title wrap (flex flex-wrap gap-2) below its title and subtitle on small screens, never overlapping them.`,
     settings: `- At least two titled section cards for the wireframe's controls (such as Profile for name and email, Notifications for the toggles), each with an h2 or h3 title and a one-line description of what it controls, then its fields; plus the Plan summary card, so the page reads as structured and fills the viewport. Sectioned cards, one per topic (Profile, Notifications, Plan), each with a title, a one-line description of what it controls, then its fields. The wireframe's controls are grouped into these cards by topic, never dumped as bare inputs in one box.
 - Inputs use the contract's surface and border (c-card-bg or c-input-bg with border c-border), not a flat grey block, each with a label tied to it.
 - One save action: a sticky bar at the bottom, or a save button at the end of each section.

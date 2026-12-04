@@ -273,7 +273,7 @@ describe("page recipes", () => {
         expect(text).toContain(`Page recipe (dashboard):\n${PAGE_RECIPES.dashboard}`)
         expect(PAGE_RECIPES.dashboard).toContain("never a person's name or \"Customer 1\"")
         expect(PAGE_RECIPES.settings).toContain("max-w-3xl")
-        expect(PAGE_RECIPES.landing).toContain("Never a made-up rating, customer count or quote")
+        expect(PAGE_RECIPES.landing).toContain("Never a made-up rating, customer count, figure or quote")
         expect(PAGE_KINDS.every((kind) => PAGE_RECIPES[kind].split("\n").every((line) => line.startsWith("- ")))).toBe(true)
         expect(designRequestText({ mode: "refine", contract, manifest, message: "x", currentHtml: "<div></div>", outline: null, hasWireframe: false })).not.toContain("Page recipe")
         expect(designSystemPrompt("initial")).toContain("It shapes how each drawn box is filled, never drops one, and may add the sections it names below the drawn region.")
@@ -328,7 +328,7 @@ describe("the rules run 3 asked for", () => {
     })
 
     it("have the landing page add proof, an offer, a closing call to action and a footer when the wireframe lacks them", () => {
-        expect(PAGE_RECIPES.landing).toContain("one concrete proof band (a strip of three figures about the product itself, such as kinds stocked, days to deliver and a guarantee period; a customer-quote slot in neutral text, \"Customer quote\"; or a row of partner names), never a vague \"trusted by\" line, an offer or pricing section (what's sold and from what price), a closing call to action that repeats the main button, and a footer")
+        expect(PAGE_RECIPES.landing).toContain("one concrete proof band (figures only if the brief or the wireframe gives them; with none, qualitative proof: a short testimonial slot in neutral text, \"Customer quote\"; a row of customer or partner names; or three checklist claims with no numerals), never a vague \"trusted by\" line, an offer or pricing section (what's sold and from what price), a closing call to action that repeats the main button, and a footer")
     })
 
     it("have settings group controls into section cards, fill an empty half with a summary card, and draw toggles as switches", () => {
@@ -339,7 +339,10 @@ describe("the rules run 3 asked for", () => {
     })
 
     it("give a dashboard a mobile nav when its sidebar hides, and scroll wide tables", () => {
-        expect(PAGE_RECIPES.dashboard).toContain("a sidebar hidden there (hidden md:flex) comes with a compact top bar or a horizontal nav strip (md:hidden) carrying the same links, and wide tables sit in overflow-x-auto")
+        expect(PAGE_RECIPES.dashboard).toContain("a sidebar hidden there (hidden md:flex) comes with a compact top bar or a horizontal nav strip (md:hidden) carrying the same links.")
+        expect(PAGE_RECIPES.dashboard).toContain("Every table that can be wider than a 390px phone is built as: an outer div with relative, holding an inner div with overflow-x-auto that holds the table, and the right-edge fade as the inner div's sibling")
+        expect(PAGE_RECIPES.dashboard).toContain("never inside the scroller, so the fade stays pinned while the table scrolls and no column is clipped at 390px")
+        expect(PAGE_RECIPES.dashboard).toContain("Header chips, tabs and filters beside a chart's title wrap (flex flex-wrap gap-2) below its title and subtitle on small screens, never overlapping them.")
     })
 })
 
@@ -357,8 +360,21 @@ describe("the rules run 4 asked for", () => {
 
     it("ask settings for two or more titled sections, and a landing page for a concrete proof band", () => {
         expect(PAGE_RECIPES.settings).toContain("At least two titled section cards for the wireframe's controls")
-        expect(PAGE_RECIPES.landing).toContain("one concrete proof band (a strip of three figures about the product itself")
+        expect(PAGE_RECIPES.landing).toContain("one concrete proof band (figures only if the brief or the wireframe gives them")
         // Still within the copy policy: no invented ratings or quotes
-        expect(PAGE_RECIPES.landing).toContain('a customer-quote slot in neutral text, "Customer quote"')
+        expect(PAGE_RECIPES.landing).toContain('a short testimonial slot in neutral text, "Customer quote"')
+    })
+})
+
+describe("the rules P4f asked for", () => {
+    it("keep the landing page's proof to the numbers it was given, and qualitative without them", () => {
+        expect(PAGE_RECIPES.landing).toContain("Numbers in proof come only from the brief or the wireframe. With none given, the proof has no numerals at all")
+        expect(PAGE_RECIPES.landing).not.toMatch(/three figures|stat strip of product facts|how many kinds/)
+    })
+
+    it("tell the repair to restyle a browser control in place, and when a utility needs !", () => {
+        const repair = designSystemPrompt("repair")
+        expect(repair).toContain("A browser checkbox or radio is restyled in place, never removed or rebuilt: add accent-[var(--c-primary)] to it (and declare --c-primary on [data-generated-ui] if the <style> lacks it), keeping its id, data-node, name, checked state and label.")
+        expect(repair).toContain("as in peer-checked:!bg-[var(--c-primary)]")
     })
 })
