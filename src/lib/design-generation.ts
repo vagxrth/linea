@@ -21,12 +21,69 @@ export class IncompleteDesignError extends Error {
     }
 }
 
+// Thrown when the model's provider failed the call: an HTTP error, a dropped connection, or a call that
+// produced nothing at all. `retryable` says whether trying again could help: a 503, 429 or other 5xx, a
+// network error or no output can; a 400 (an invalid argument) or a safety block can't.
+export class ProviderCallError extends Error {
+    constructor(readonly reason: string, readonly retryable: boolean, readonly retryAfterMs?: number, options?: { cause?: unknown }) {
+        super(`The model's provider failed the call (${reason})`, options)
+        this.name = 'ProviderCallError'
+    }
+}
+
+// The longest Retry-After a 429 is waited for, ms: past it the design fails rather than hang
+export const MAX_RETRY_AFTER = 10_000
+
+// A Retry-After or retry-after-ms header as a wait in ms: seconds, or an HTTP date
+const retryAfter = (headers: unknown): number | undefined => {
+    if (!headers || typeof headers !== "object") return undefined
+    const get = (name: string) => Object.entries(headers as Record<string, unknown>).find(([key]) => key.toLowerCase() === name)?.[1]
+    const ms = Number(get("retry-after-ms"))
+    if (get("retry-after-ms") !== undefined && Number.isFinite(ms) && ms >= 0) return Math.min(ms, MAX_RETRY_AFTER)
+    const value = get("retry-after")
+    if (typeof value !== "string" || !value.trim()) return undefined
+    const seconds = Number(value)
+    const wait = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(value) - Date.now()
+    return Number.isFinite(wait) ? Math.min(Math.max(0, wait), MAX_RETRY_AFTER) : undefined
+}
+
+const NETWORK_CODES = /^(ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|UND_ERR_\w+)$/
+const SAFETY = /\b(safety|blocked|prohibited[_ ]content|blocklist|spii|recitation)\b/i
+
+// What failed a call, and whether it's worth trying again. `failure` is the error the SDK reported (to
+// onError); with none, the call simply produced nothing. Errors are read by their fields, not their
+// classes, so a wrapped one (a RetryError's lastError, an error's cause) reads the same.
+export const classifyProviderError = (failure: unknown): ProviderCallError => {
+    const chain: Record<string, unknown>[] = []
+    for (let at: unknown = failure; at && typeof at === "object" && chain.length < 5; ) {
+        const error = at as Record<string, unknown>
+        chain.push(error)
+        at = error.lastError ?? error.cause
+    }
+    const text = chain.map((error) => `${String(error.message ?? "")} ${String(error.responseBody ?? "")}`).join(" ")
+    if (chain.length === 0 || chain.every((error) => /NoOutputGenerated/.test(String(error.name)))) return new ProviderCallError("no output", true, undefined, { cause: failure })
+    if (SAFETY.test(text)) return new ProviderCallError("safety block", false, undefined, { cause: failure })
+    const status = chain.map((error) => error.statusCode).find((code): code is number => typeof code === "number")
+    if (status !== undefined) {
+        const headers = chain.map((error) => error.responseHeaders).find(Boolean)
+        const retryable = status === 429 || (status >= 500 && status !== 501)
+        return new ProviderCallError(`http ${status}`, retryable, status === 429 ? retryAfter(headers) : undefined, { cause: failure })
+    }
+    const network = chain.some((error) =>
+        /^(AbortError|TimeoutError)$/.test(String(error.name)) ||
+        NETWORK_CODES.test(String(error.code ?? "")) ||
+        (error.name === "TypeError" && /fetch failed|network|terminated|socket/i.test(String(error.message))))
+    if (network) return new ProviderCallError("network", true, undefined, { cause: failure })
+    return new ProviderCallError(chain[0].message ? `error: ${String(chain[0].message).slice(0, 80)}` : "error", false, undefined, { cause: failure })
+}
+
 // An attachment that follows the request's text
 export type DesignAttachment = Exclude<UserContent, string>[number]
 
 // One model call, as it finished
 // attempt counts every call for the design: the design, a retry of it, a repair
-export type AttemptReport = { mode: DesignRequest["mode"]; attempt: number; retry?: boolean; finishReason: string; usage?: unknown; ms: number }
+// error names what failed a call the provider failed ("http 503", "network", "no output")
+export type AttemptReport = { mode: DesignRequest["mode"]; attempt: number; retry?: boolean; finishReason: string; error?: string; usage?: unknown; ms: number }
 
 // What the check found, and what came of the repair: not checked (the check threw on the first
 // design), not needed (no errors), not sent (the client can't take a replacement), kept, discarded (it
@@ -49,14 +106,18 @@ export type GenerateDesignOptions = {
     onError?: (event: { error: unknown }) => void
     // Whether a repaired design may follow the first: the client reads replacements
     repair: boolean
-    // Whether a design that stopped before it was finished is tried again in the same response (up to
-    // twice): the client reads a restart
+    // Whether a design that stopped before it was finished, or whose provider failed after part of it
+    // was sent, is tried again in the same response (up to twice): the client reads a restart. A call
+    // the provider failed before anything was sent is tried again either way.
     retry?: boolean
     // The waits before each retry, ms (tests pass zeros)
     retryDelays?: readonly number[]
+    // Added to a wait before retrying a provider error, ms, so failed calls don't all come back at once
+    retryJitter?: () => number
     // Asked before each extra call (a retry or a repair): the eval says no once its cap is reached
     canCall?: () => boolean
-    // The SDK's retries of a failed call; the eval sets 0, so its cap counts real calls
+    // The SDK's own retries of a failed call. 0 unless set: generateDesign retries provider errors
+    // itself, so every attempt is counted, logged and shares the limit of three
     maxRetries?: number
     onAttempt?: (report: AttemptReport) => void
     onCheck?: (report: CheckReport) => void
@@ -109,6 +170,8 @@ export const validationContextFor = (design: DesignRequest): ValidationContext =
 const callModel = (options: GenerateDesignOptions, request: DesignRequest, attachments: DesignAttachment[], attempt: number, retry = false, thinkingBudget?: number) => {
     const startedAt = Date.now()
     const { system, text } = designPrompt(request)
+    // The provider's error, when the SDK reports one
+    let failure: unknown
     const result = streamText({
         model: options.model,
         system,
@@ -117,12 +180,17 @@ const callModel = (options: GenerateDesignOptions, request: DesignRequest, attac
         maxOutputTokens: DESIGN_MAX_OUTPUT_TOKENS,
         providerOptions: designProviderOptions(thinkingBudget),
         abortSignal: options.abortSignal,
-        onError: options.onError,
-        ...(options.maxRetries === undefined ? {} : { maxRetries: options.maxRetries }),
+        // The SDK reports a provider's error here and ends the stream; it's kept to tell whether it's
+        // worth another try
+        onError: (event) => {
+            failure ??= event.error
+            options.onError?.(event)
+        },
+        maxRetries: options.maxRetries ?? 0,
     })
     // Every call leaves a line, how it finished and the tokens it took
-    const report = (finishReason: string, usage?: unknown) => {
-        const line: AttemptReport = { mode: request.mode, attempt, ...(retry ? { retry } : {}), finishReason, ...(usage ? { usage } : {}), ms: Date.now() - startedAt }
+    const report = (finishReason: string, usage?: unknown, error?: string) => {
+        const line: AttemptReport = { mode: request.mode, attempt, ...(retry ? { retry } : {}), finishReason, ...(error ? { error } : {}), ...(usage ? { usage } : {}), ms: Date.now() - startedAt }
         console.info(`[design] ${JSON.stringify(line)}`)
         options.onAttempt?.(line)
     }
@@ -131,9 +199,16 @@ const callModel = (options: GenerateDesignOptions, request: DesignRequest, attac
         try {
             finishReason = await result.finishReason
         } catch (error) {
-            // No output at all (a refused key, say)
-            report('no-output')
-            throw error
+            // No output at all: the provider failed the call (a 503, a refused key) or sent nothing
+            const failed = classifyProviderError(failure ?? error)
+            report('no-output', undefined, failed.reason)
+            throw failed
+        }
+        if (finishReason === 'error' && failure) {
+            // Failed partway through
+            const failed = classifyProviderError(failure)
+            report(finishReason, await result.totalUsage.catch(() => undefined), failed.reason)
+            throw failed
         }
         report(finishReason, await result.totalUsage.catch(() => undefined))
         if (finishReason !== 'stop') throw new IncompleteDesignError(finishReason)
@@ -229,13 +304,16 @@ export async function* generateDesign(options: GenerateDesignOptions): AsyncGene
     const { design } = options
     const request = withCarriedProblems(design)
     let attempt = 1
+    // What this attempt has sent the client so far
+    let sent = 0
     // One call for the design, streamed as it comes; throws IncompleteDesignError when it stopped early
-    // or came back cut off
-    const stream = async function* (retry: number) {
-        const call = callModel(options, request, options.attachments, attempt, retry > 0, DESIGN_RETRY_THINKING_BUDGETS[retry])
+    // or came back cut off, ProviderCallError when the provider failed it
+    const stream = async function* (thinking: number, retry: boolean) {
+        const call = callModel(options, request, options.attachments, attempt, retry, DESIGN_RETRY_THINKING_BUDGETS[thinking])
         let text = ''
         for await (const chunk of call.chunks) {
             text += chunk
+            sent++
             yield chunk
         }
         await call.finished
@@ -244,19 +322,33 @@ export async function* generateDesign(options: GenerateDesignOptions): AsyncGene
     }
     let html = ''
     const delays = options.retryDelays ?? DESIGN_RETRY_DELAYS
-    for (let retry = 0; ; retry++) {
+    const jitter = options.retryJitter ?? (() => Math.round(Math.random() * 250))
+    // Two kinds of retry share the three attempts: a design that stopped early is tried with less
+    // thinking (4,096, then 1,024, then 0); a call the provider failed is tried as it was. A safety
+    // block (content-filter) or a 400 isn't tried again.
+    let thinking = 0
+    for (let tries = 1; ; tries++) {
+        sent = 0
         try {
-            html = yield* stream(retry)
+            html = yield* stream(thinking, tries > 1)
             break
         } catch (error) {
-            // Again, from scratch and with less thinking, before the response breaks off: the client drops
-            // what it has. At most twice.
-            if (!(error instanceof IncompleteDesignError) || !options.retry || retry >= delays.length || options.abortSignal?.aborted || options.canCall?.() === false) throw error
-            console.warn(`[design] The design stopped before it was finished (${error.finishReason}); trying again with a thinking budget of ${DESIGN_RETRY_THINKING_BUDGETS[retry + 1]}`)
-            await wait(delays[retry], options.abortSignal)
+            const stopped = error instanceof IncompleteDesignError && error.finishReason !== 'content-filter'
+            const failed = error instanceof ProviderCallError && error.retryable
+            // A restart, so the client drops what it has, is needed only once some of this attempt went out
+            const allowed = stopped ? options.retry : failed && (sent === 0 || options.retry)
+            if (!allowed || tries > delays.length || options.abortSignal?.aborted || options.canCall?.() === false) throw error
+            const delay = stopped ? delays[tries - 1] : Math.max(delays[tries - 1] + (delays[tries - 1] > 0 ? jitter() : 0), (error as ProviderCallError).retryAfterMs ?? 0)
+            if (stopped) {
+                thinking = Math.min(thinking + 1, DESIGN_RETRY_THINKING_BUDGETS.length - 1)
+                console.warn(`[design] The design stopped before it was finished (${(error as IncompleteDesignError).finishReason}); trying again with a thinking budget of ${DESIGN_RETRY_THINKING_BUDGETS[thinking]}`)
+            } else {
+                console.warn(`[design] The model's provider failed the call (${(error as ProviderCallError).reason}); trying again in ${delay}ms`)
+            }
+            await wait(delay, options.abortSignal)
             if (options.abortSignal?.aborted) throw error
             attempt++
-            yield RESTART_MARK
+            if (sent > 0) yield RESTART_MARK
         }
     }
     if (!html.trim()) return

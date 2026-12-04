@@ -11,7 +11,7 @@ import { clipText, describeElement, elementChildren, elementsOf, isWithin, neare
 // the same issues. An error is worth one repair call (src/lib/design-generation.ts); a warning is
 // only reported.
 
-export type IssueKind = "contrast" | "color" | "copy" | "name" | "placeholder" | "duplicate-column" | "image-size" | "collapsed-height" | "inline-svg" | "data-node" | "control" | "contract-variant" | "contract-variable" | "sections"
+export type IssueKind = "contrast" | "color" | "copy" | "name" | "placeholder" | "duplicate-column" | "image-size" | "collapsed-height" | "inline-svg" | "data-node" | "control" | "contract-variant" | "contract-variable" | "sections" | "proof" | "switch-track"
 
 export type Issue = {
     kind: IssueKind
@@ -227,6 +227,22 @@ const isStateClass = (name: string) =>
 const NEUTRAL_LINE = /^(?:border(?:-[xytrblse])?|divide)-(?:gray|zinc|neutral|slate|stone)-\d{2,3}(?:\/.+)?$/
 const isNeutralLine = (name: string) => NEUTRAL_LINE.test((splitOutside(name, ":").pop() ?? "").replace(/^!|!$/g, ""))
 
+// The contract variable to use for an off-palette color: --c-border for a line, otherwise the contract
+// color nearest to it
+const kebab = (role: string) => role.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)
+const LINE_PLACE = /(^|[\s:])(border|divide|outline|ring)(-|\b)|\{ (border|outline|column-rule)/
+const contractVariableFor = (hex: string, places: string[], contract: DesignContract) => {
+    if (places.every((place) => LINE_PLACE.test(place))) return { variable: "--c-border", use: "border-[var(--c-border)] or c-border" }
+    const rgb = (value: string) => [1, 3, 5].map((at) => parseInt(value.slice(at, at + 2), 16))
+    const [r, g, b] = rgb(hex)
+    const [role] = Object.entries(contract.colors)
+        .map(([name, value]) => { const [r2, g2, b2] = rgb(value.toUpperCase()); return [name, (r - r2) ** 2 + (g - g2) ** 2 + (b - b2) ** 2] as const })
+        .sort((x, y) => x[1] - y[1])[0]
+    const variable = `--c-${kebab(role)}`
+    const text = places.every((place) => /(^|:)text-|\{ color \}/.test(place))
+    return { variable, use: `${text ? "text" : "bg"}-[var(${variable})]` }
+}
+
 const colorIssues = (page: Page, contract: DesignContract, context: ValidationContext): Issue[] => {
     const palette = new Set(Object.values(contract.colors).map((hex) => hex.toUpperCase()))
     // Each color's places, and whether every one is minor: a state the frame never shows, or a neutral hairline
@@ -262,12 +278,13 @@ const colorIssues = (page: Page, contract: DesignContract, context: ValidationCo
         // Off the contract all the same, but a hover color no one sees in the frame, or a gray hairline,
         // isn't worth a repair
         const warning = allMinor || (context.mode === "refine" && context.colorRequested)
+        const instead = contractVariableFor(hex, [...spots.keys()], contract)
         return {
             kind: "color",
             severity: warning ? "warning" : "error",
             key: `color|${hex}`,
             count,
-            message: `Color ${hex} isn't in the design contract: ${list.join(", ")}${spots.size > 3 ? ` and ${spots.size - 3} more` : ""}. Use the contract's colors, through the .c-* classes.`,
+            message: `Color ${hex} isn't in the design contract: ${list.join(", ")}${spots.size > 3 ? ` and ${spots.size - 3} more` : ""}. Use the contract's colors instead: here ${instead.variable} (${instead.use}), declared on [data-generated-ui].`,
         } satisfies Issue
     })
 }
@@ -752,27 +769,148 @@ const dataNodeIssues = (page: Page, context: ValidationContext): Issue[] => {
 
 // --- Form controls ---------------------------------------------------------------------------------
 
-// A checkbox the page styles: appearance-none with its own look, an accent color, or the hidden peer
-// of a custom switch. Size and border classes alone leave the browser's own box.
-const styledCheckbox = (node: HtmlElement, page: Page) => {
-    if (node.classes.some((name) => /(^|:)(appearance-none|accent-|peer$|sr-only$)/.test(name) || name === "peer")) return true
+// An accent color through a contract variable
+const CONTRACT_ACCENT = /(^|:)!?accent-\[var\(--c-[a-z-]+\)\]!?$/
+
+// A checkbox or radio the page styles on the contract's palette: appearance-none with its own look,
+// accent-[var(--c-…)] (or an accent color that is the contract's), or the hidden peer of a custom switch.
+// .c-* classes alone don't count: c-border c-input-bg on a native checkbox (run 3's settings) still
+// leaves the browser's blue check, since only accent-color or appearance-none reach it.
+const styledControl = (node: HtmlElement, page: Page, palette: Set<string>) => {
+    if (node.classes.some((name) => /(^|:)(appearance-none|peer$|sr-only$)/.test(name) || name === "peer" || CONTRACT_ACCENT.test(name))) return true
     const values = page.styles.get(node)!.values
-    if (/none/.test(values.get("appearance") ?? values.get("-webkit-appearance") ?? "") || values.has("accent-color")) return true
+    if (/none/.test(values.get("appearance") ?? values.get("-webkit-appearance") ?? "")) return true
+    // accent-[#0F766E] with the contract's own hex
+    if (node.classes.some((name) => palette.has((/(?:^|:)!?accent-\[(#[0-9a-f]{6})\]$/i.exec(name)?.[1] ?? "").toUpperCase()))) return true
+    const accent = values.get("accent-color")
+    if (accent && colorsIn(accent).some(({ color }) => palette.has(toHex(color)))) return true
     // A switch around it, or a sibling drawn as one
     const around = node.parent
     return Boolean(around && [around, ...elementChildren(around)].some((other) => other.attributes.get("role") === "switch" || other.classes.some((name) => /^peer-/.test(name) || /(^|:)peer-checked:/.test(name))))
 }
 
-const controlIssues = (page: Page): Issue[] => {
-    const bare = page.all.filter((node) => node.tag === "input" && (node.attributes.get("type") ?? "").toLowerCase() === "checkbox" && node.attributes.get("role") !== "switch" && !page.styles.get(node)!.hidden && !styledCheckbox(node, page))
+// A browser checkbox or radio in the design is the system's blue square on a palette that has no blue:
+// an error, which the repair fixes by restyling it, keeping its id and data-node
+const controlIssues = (page: Page, contract: DesignContract): Issue[] => {
+    const palette = new Set(Object.values(contract.colors).map((hex) => hex.toUpperCase()))
+    const bare = page.all.filter((node) => node.tag === "input" && /^(checkbox|radio)$/i.test(node.attributes.get("type") ?? "") && node.attributes.get("role") !== "switch" && !page.styles.get(node)!.hidden && !styledControl(node, page, palette))
     if (bare.length === 0) return []
+    const kinds = [...new Set(bare.map((node) => node.attributes.get("type")!.toLowerCase()))].sort()
+    const noun = kinds.map((kind) => `${kind === "radio" ? "radio button" : "checkbox"}${bare.length === 1 ? "" : "es"}`.replace("buttones", "buttons")).join(" and ")
     return [{
         kind: "control",
-        severity: "warning",
-        key: "control|checkbox",
+        severity: "error",
+        key: `control|${kinds.join("+")}`,
         count: bare.length,
         regions: regionsOf(bare),
-        message: `${bare.length} unstyled browser checkbox${bare.length === 1 ? "" : "es"} (in ${[...new Set(bare.map((node) => nearestLandmark(node) ?? describeElement(node)))].slice(0, 3).join(", ")}). Draw toggles as switches (role="switch", or an sr-only peer checkbox with a peer-checked: track), and give checkboxes accent-[primary] and a c-border outline.`,
+        message: `${bare.length} unstyled browser ${noun} (in ${[...new Set(bare.map((node) => nearestLandmark(node) ?? describeElement(node)))].slice(0, 3).join(", ")}): the browser's own blue, off the palette. Restyle each one, keeping its id and data-node: at least accent-[var(--c-primary)] (with --c-primary declared on [data-generated-ui]), or appearance-none with a c-border box. A toggle is a switch: an sr-only peer checkbox with a track that turns on with peer-checked:!bg-[var(--c-primary)].`,
+    }]
+}
+
+// --- Switch tracks -------------------------------------------------------------------------------------
+
+// The least contrast an "off" switch track needs against the card it sits on to read as a control
+export const MIN_TRACK_CONTRAST = 1.4
+
+// A switch's track: what role="switch" draws, or the element that turns on with peer-checked:
+const isTrack = (node: HtmlElement) => node.attributes.get("role") === "switch" || node.classes.some((name) => /(^|:)peer-checked:!?(bg-|c-)/.test(name))
+
+// A track with its own visible border: a 1px line is enough to show where the switch is
+const bordered = (node: HtmlElement, style: ComputedStyle, surface: string) => {
+    const width = node.classes.some((name) => /^!?border(-[248])?$/.test(name)) || parseFloat(style.values.get("border-width") ?? style.values.get("border-top-width") ?? "0") > 0
+    const color = colorsIn(style.values.get("border-color") ?? style.values.get("border-top-color") ?? "")[0]?.color
+    return width && Boolean(color) && toHex(color!) !== surface
+}
+
+// Contract colors to draw an off track in, in order of preference: neutrals first
+const TRACK_ROLES = ["border", "input", "secondary", "mutedForeground"] as const
+
+// An "off" track the same tone as its card (c-muted-bg on a near-white card) doesn't show where the
+// switch is. Read from the contract's colors as declared: the track's own background, unless a border
+// already sets it apart.
+const trackIssues = (page: Page, contract: DesignContract): Issue[] => {
+    const faint: { node: HtmlElement; ratio: number; track: string; surface: string }[] = []
+    for (const node of page.all) {
+        if (!isTrack(node) || node.attributes.get("aria-checked") === "true") continue
+        const style = page.styles.get(node)!
+        const below = node.parent ? page.styles.get(node.parent)?.surface : null
+        if (style.hidden || !style.surface || !below) continue
+        const [track, surface] = [toHex(style.surface), toHex(below)]
+        if (bordered(node, style, surface)) continue
+        const ratio = contrastRatio(track, surface)
+        if (ratio < MIN_TRACK_CONTRAST) faint.push({ node, ratio, track, surface })
+    }
+    if (faint.length === 0) return []
+    const [first] = faint
+    // The first contract color that shows on this card
+    const role = TRACK_ROLES.find((name) => contrastRatio(contract.colors[name].toUpperCase(), first.surface) >= MIN_TRACK_CONTRAST)
+    const darker = role ? `bg-[var(--c-${kebab(role)})] (${contract.colors[role].toUpperCase()}, ${contrastRatio(contract.colors[role].toUpperCase(), first.surface).toFixed(2)}:1)` : "a darker contract color"
+    return [{
+        kind: "switch-track",
+        severity: "warning",
+        key: `switch-track|${first.track}|${first.surface}`,
+        count: faint.length,
+        regions: regionsOf(faint.map(({ node }) => node)),
+        message: `${faint.length} switch track${faint.length === 1 ? "" : "s"} (in ${[...new Set(faint.map(({ node }) => nearestLandmark(node) ?? describeElement(node)))].slice(0, 3).join(", ")}) ${first.ratio.toFixed(2)}:1 against the card when off (${first.track} on ${first.surface}), under ${MIN_TRACK_CONTRAST}:1, so the switch barely shows. Draw the off track in ${darker}, or give it a 1px border: border border-[var(--c-border)].`,
+    }]
+}
+
+// --- Proof that the page made up --------------------------------------------------------------------
+
+// A figure on its own: 12k, 98%, $2M, 4.9, 10,000+, 3x
+const STAT = /^[+~]?[$€£¥]?\d[\d,.]*\s?(?:%|[kmb]|x|\+)?\+?$/i
+// A section that is proof by its title
+const PROOF_TITLE = /\b(trusted|customers?|clients?|proof|results|numbers|by the numbers|testimonials?|reviews?|loved|why (?:us|choose))\b/i
+// Pricing isn't proof: its prices are what's sold
+const PRICING = /\b(pric(?:e|es|ing)|plans?|per month|\/mo|subscribe|subscription)\b/i
+// Numbers as written: 12k, 98%, $2,000, 4.9
+const NUMBERS = /[$€£¥]?\d[\d,.]*(?:\s?%|[kmb]\+?(?![a-z])|\+)?/gi
+const numberKey = (text: string) => text.toLowerCase().replace(/[\s,+]/g, "").replace(/\.$/, "")
+
+const statLeaf = (node: HtmlElement) => STAT.test(ownText(node).trim())
+// A stat tile: a figure and a short label, nothing else. A product card with its price isn't one: it
+// has a name, a picture or a button too.
+const statTile = (node: HtmlElement) => {
+    const inside = elementsOf(node)
+    return inside.some(statLeaf) && textContent(node).replace(/\s+/g, " ").trim().length <= 60 && !inside.some((inner) => /^(img|a|button|input|picture)$/.test(inner.tag))
+}
+
+// A landing page's proof band: a strip of two or more figures side by side, or a section titled as
+// proof (Trusted by, Results). Its numbers must come from the request: the copy policy bans made-up
+// stats, so a band of "10k+ customers, 98% satisfaction" the user never gave is invented.
+const proofIssues = (page: Page, context: ValidationContext): Issue[] => {
+    if (context.pageKind !== "landing") return []
+    const bands: HtmlElement[] = []
+    const within = (node: HtmlElement) => bands.some((band) => { for (let at: HtmlElement | null = node; at; at = at.parent) if (at === band) return true; return false })
+    for (const node of page.all) {
+        if (within(node) || isWithin(node, NOT_COPY)) continue
+        const title = SECTION_TAGS.has(node.tag) ? elementsOf(node).find((inner) => /^h[1-4]$/.test(inner.tag)) : undefined
+        const titled = title && PROOF_TITLE.test(textContent(title))
+        const strip = elementChildren(node).filter(statTile).length >= 2
+        // Pricing by its section's title or words
+        let section: HtmlElement = node
+        for (let at: HtmlElement | null = node; at && at.tag !== ROOT; at = at.parent) if (SECTION_TAGS.has(at.tag)) { section = at; break }
+        if ((titled || strip) && !PRICING.test(textContent(section))) bands.push(node)
+    }
+    const supplied = new Set([...(context.suppliedText ?? "").matchAll(NUMBERS)].map(([found]) => numberKey(found)))
+    const invented = new Map<string, HtmlElement>()
+    for (const band of bands) {
+        for (const node of elementsOf(band)) {
+            if (isWithin(node, NOT_COPY)) continue
+            for (const [found] of ownText(node).matchAll(NUMBERS)) {
+                if (!supplied.has(numberKey(found)) && !invented.has(found.trim())) invented.set(found.trim(), node)
+            }
+        }
+    }
+    if (invented.size === 0) return []
+    const nodes = [...invented.values()]
+    return [{
+        kind: "proof",
+        severity: "warning",
+        key: "proof|figures",
+        count: invented.size,
+        regions: regionsOf(nodes),
+        message: `The proof band has figures the request never gave: ${[...invented.keys()].slice(0, 5).map((figure) => `"${figure}"`).join(", ")} (in ${[...new Set(nodes.map((node) => nearestLandmark(node) ?? describeElement(node)))].slice(0, 3).join(", ")}). Use only numbers from the brief or the wireframe; with none, make the proof qualitative: a short "Customer quote" slot, a row of partner names, or three checklist claims with no numbers.`,
     }]
 }
 
@@ -963,11 +1101,13 @@ const findIssues = (html: string, contract: DesignContract, context: ValidationC
         ...collapsedHeightIssues(page),
         ...svgIssues(page),
         ...dataNodeIssues(page, context),
-        ...controlIssues(page),
+        ...controlIssues(page, contract),
+        ...trackIssues(page, contract),
         ...contractVariantIssues(page),
         ...layeredVariantIssues(page),
         ...contractVariableIssues(page, contract),
         ...sectionIssues(page, context),
+        ...proofIssues(page, context),
     ]
 }
 
@@ -991,7 +1131,7 @@ export const errorCount = (issues: Issue[]) => issues.filter((issue) => issue.se
 // The errors as the repair request lists them, one per line, most important first
 export const REPAIR_LIST_LIMIT = 20
 
-const KIND_ORDER: IssueKind[] = ["contrast", "duplicate-column", "image-size", "collapsed-height", "contract-variant", "contract-variable", "inline-svg", "data-node", "placeholder", "name", "copy", "color", "control", "sections"]
+const KIND_ORDER: IssueKind[] = ["contrast", "duplicate-column", "image-size", "collapsed-height", "contract-variant", "contract-variable", "inline-svg", "data-node", "placeholder", "name", "copy", "color", "control", "switch-track", "sections", "proof"]
 
 export const repairProblems = (issues: Issue[]) => {
     const errors = issues

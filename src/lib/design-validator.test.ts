@@ -3,7 +3,7 @@ import { EVAL_FIXTURES } from "../../scripts/eval-fixtures"
 import { BANNED_COPY_WORDS } from "../prompts/design"
 import { buildDesignContract } from "./design-contract"
 import { BANNED_PATTERNS, errorCount, touchedBy, issueSummary, REPAIR_LIST_LIMIT, repairProblems, validate, type Issue, type ValidationContext } from "./design-validator"
-import { validationContextFor } from "./design-generation"
+import { keepsContent, validationContextFor } from "./design-generation"
 import { buildImageManifest } from "./image-manifest"
 import { DASHBOARD_INITIAL, DASHBOARD_REFINE, DASHBOARD_REPAIRED, LANDING_INITIAL, LANDING_REFINE, RUN2_DASHBOARD_INITIAL, RUN2_DASHBOARD_REFINE, RUN2_LANDING_INITIAL, RUN2_SETTINGS_INITIAL, RUN3_DASHBOARD_INITIAL, RUN3_LANDING_INITIAL, RUN3_SETTINGS_INITIAL, RUN3_WORKFLOW_SETTINGS, RUN4_LANDING_INITIAL, RUN4_SETTINGS_INITIAL, RUN4_WORKFLOW_SETTINGS, SETTINGS_INITIAL } from "./design-validator.fixtures"
 
@@ -337,7 +337,9 @@ describe("run 2 of the live eval (027f276)", () => {
     })
 
     it("settings: the Your Name and example.com values left after its repair", () => {
-        expect(errors(validate(RUN2_SETTINGS_INITIAL, settings, { mode: "initial" })).map((issue) => quoted(issue)[0])).toEqual(["Your Name", "your.email@example.com"])
+        // And its two browser checkboxes, an error since P4f
+        expect(errors(validate(RUN2_SETTINGS_INITIAL, settings, { mode: "initial" })).filter((issue) => issue.kind !== "control").map((issue) => quoted(issue)[0])).toEqual(["Your Name", "your.email@example.com"])
+        expect(ofKind(validate(RUN2_SETTINGS_INITIAL, settings, { mode: "initial" }), "control")).toEqual([expect.objectContaining({ severity: "error", count: 2 })])
     })
 
     it("landing: the perfect its repair left in a card", () => {
@@ -472,26 +474,91 @@ describe("run 3 of the live eval (32c5390): wireframe markers", () => {
 describe("form controls", () => {
     const controls = (body: string) => ofKind(check(card(body)), "control")
 
-    it("warns about browser checkboxes left unstyled, sized or bordered only, as run 3's settings had", () => {
+    it("errors on browser checkboxes and radios left unstyled, sized or bordered only, as run 3's settings had", () => {
         const [issue] = controls('<input id="a" type="checkbox"><input id="b" type="checkbox" class="h-5 w-5 rounded c-border c-input-bg">')
-        expect(issue).toMatchObject({ severity: "warning", count: 2 })
-        expect(issue.message).toMatch(/^2 unstyled browser checkboxes .* Draw toggles as switches \(role="switch"/)
+        expect(issue).toMatchObject({ severity: "error", count: 2, key: "control|checkbox" })
+        expect(issue.message).toBe('2 unstyled browser checkboxes (in #a, #b): the browser\'s own blue, off the palette. Restyle each one, keeping its id and data-node: at least accent-[var(--c-primary)] (with --c-primary declared on [data-generated-ui]), or appearance-none with a c-border box. A toggle is a switch: an sr-only peer checkbox with a track that turns on with peer-checked:!bg-[var(--c-primary)].')
+        expect(controls('<input type="radio" name="plan"><input type="radio" name="plan"><input type="checkbox" class="accent-blue-600">')).toEqual([expect.objectContaining({ key: "control|checkbox+radio", count: 3, severity: "error" })])
         const { contract, context } = { contract: settings, context: { mode: "initial" as const } }
-        expect(ofKind(validate(RUN3_SETTINGS_INITIAL, contract, context), "control")).toEqual([expect.objectContaining({ severity: "warning", count: 2 })])
-        expect(ofKind(validate(RUN3_WORKFLOW_SETTINGS, contract, context), "control")).toEqual([expect.objectContaining({ count: 3 })])
+        expect(ofKind(validate(RUN3_SETTINGS_INITIAL, contract, context), "control")).toEqual([expect.objectContaining({ severity: "error", count: 2 })])
+        expect(ofKind(validate(RUN3_WORKFLOW_SETTINGS, contract, context), "control")).toEqual([expect.objectContaining({ severity: "error", count: 3 })])
     })
 
-    it("passes styled ones: an accent color, appearance-none, a switch, or the hidden peer of one", () => {
+    it("passes ones on the contract's palette: accent-[var(--c-primary)], the contract's hex, appearance-none, a switch, or its hidden peer", () => {
+        expect(controls('<input type="checkbox" class="accent-[var(--c-primary)] h-4 w-4"><input type="radio" class="accent-[var(--c-primary)]">')).toEqual([])
         expect(controls('<input type="checkbox" class="accent-[#0F766E] h-4 w-4">')).toEqual([])
-        expect(controls('<input type="checkbox" class="appearance-none h-4 w-4 rounded border c-border checked:c-primary-bg">')).toEqual([])
+        expect(controls('<input type="checkbox" class="appearance-none h-4 w-4 rounded border c-border checked:!bg-[var(--c-primary)]">')).toEqual([])
         expect(controls('<button role="switch" aria-checked="true" class="c-primary-bg rounded-full w-10 h-6"><span class="block w-4 h-4 rounded-full c-card-bg"></span></button>')).toEqual([])
         expect(controls('<input type="checkbox" role="switch">')).toEqual([])
-        expect(controls('<label class="relative inline-flex"><input type="checkbox" class="sr-only peer"><span class="w-10 h-6 rounded-full c-muted-bg peer-checked:c-primary-bg"></span></label>')).toEqual([])
+        expect(controls('<label class="relative inline-flex"><input type="checkbox" class="sr-only peer"><span class="w-10 h-6 rounded-full c-muted-bg peer-checked:!bg-[var(--c-primary)]"></span></label>')).toEqual([])
         expect(controls('<style>.box { accent-color: #0F766E }</style><input type="checkbox" class="box">')).toEqual([])
     })
 
-    it("is never an error, so it never costs a repair", () => {
-        expect(errors(check(card('<input type="checkbox">'))).filter((issue) => issue.kind === "control")).toEqual([])
+    it("asks the repair to restyle the control, and a repair that adds accent-[var(--c-primary)] and keeps its id and data-node clears it", () => {
+        const bare = RUN3_SETTINGS_INITIAL
+        const errorsOf = (html: string) => errors(validate(html, settings, { mode: "initial" }))
+        expect(repairProblems(errorsOf(bare)).some((line) => line.startsWith("2 unstyled browser checkboxes"))).toBe(true)
+        const fixed = bare.replace(/(<input data-node="tgl-\d" id="[^"]+" type="checkbox"(?: checked)? class=")/g, "$1accent-[var(--c-primary)] ").replace("</style>", "[data-generated-ui] { --c-primary: #4F6F52 }\n</style>")
+        expect(ofKind(errorsOf(fixed), "control")).toEqual([])
+        expect(keepsContent(fixed, bare)).toBe(true)
+    })
+})
+
+describe("switch tracks", () => {
+    const tracks = (html: string) => ofKind(validate(html, settings, { mode: "initial" }), "switch-track")
+    const declared = RUN4_SETTINGS_INITIAL.replace("</style>", `[data-generated-ui] { --c-primary: #4F6F52; --c-border: #DAD9D7; --c-muted-foreground: ${settings.colors.mutedForeground} }\n</style>`)
+
+    it("warns when run 4's off track barely shows on its card, with the first contract color that would show", () => {
+        const [issue] = tracks(RUN4_SETTINGS_INITIAL)
+        expect(issue).toMatchObject({ severity: "warning", count: 2 })
+        expect(issue.message).toMatch(/^2 switch tracks \(in \[data-node="tgl-1"\], \[data-node="tgl-2"\]\) 1\.12:1 against the card when off \(#EEEDEA on #FBFAF7\), under 1\.4:1, so the switch barely shows\. Draw the off track in bg-\[var\(--c-muted-foreground\)\] \(#[0-9A-F]{6}, \d+\.\d\d:1\), or give it a 1px border: border border-\[var\(--c-border\)\]\.$/)
+    })
+
+    it("passes a track with a 1px border, or the darker color it suggests", () => {
+        // Its tracks already carry c-border, for the color: a width is all they lack
+        expect(tracks(declared.replaceAll('class="w-11 h-6 c-muted-bg', 'class="w-11 h-6 c-muted-bg border'))).toEqual([])
+        expect(tracks(declared.replaceAll('class="w-11 h-6 c-muted-bg', 'class="w-11 h-6 bg-[var(--c-muted-foreground)]'))).toEqual([])
+        // The contract's border color alone is too faint on this card (1.34:1)
+        expect(tracks(declared.replaceAll('class="w-11 h-6 c-muted-bg', 'class="w-11 h-6 bg-[var(--c-border)]'))).toHaveLength(1)
+    })
+
+    it("leaves a switch that's on alone", () => {
+        expect(tracks(`<div data-generated-ui><style>.c-card-bg { background-color: #FBFAF7 } .c-muted-bg { background-color: #EEEDEA }</style><div class="c-card-bg"><button role="switch" aria-checked="true" class="c-muted-bg w-10 h-6"></button></div></div>`)).toEqual([])
+    })
+})
+
+describe("colors off the palette", () => {
+    it("name the contract variable to use: --c-border for a leftover gray line", () => {
+        // A workflow page, on the landing page's contract
+        const [issue] = ofKind(validate(RUN4_WORKFLOW_SETTINGS, landing, { mode: "workflow" }), "color")
+        expect(issue.message).toBe("Color #D1D5DC isn't in the design contract: after:border-gray-300 ×2. Use the contract's colors instead: here --c-border (border-[var(--c-border)] or c-border), declared on [data-generated-ui].")
+        const [fill] = ofKind(check(card('<div class="bg-gray-300 h-4"></div>')), "color")
+        expect(fill.message).toMatch(/Use the contract's colors instead: here --c-[a-z-]+ \(bg-\[var\(--c-[a-z-]+\)\]\)/)
+    })
+})
+
+describe("proof that the page made up", () => {
+    const landingPage = (band: string) => `<div data-generated-ui>${DASHBOARD_STYLE}<main class="c-bg c-fg"><section><h1>Plants for small flats</h1></section>${band}</main></div>`
+    const proof = (html: string, suppliedText = "") => ofKind(validate(html, dashboard, { mode: "initial", pageKind: "landing", suppliedText }), "proof")
+    const strip = '<section><div class="grid grid-cols-3"><div><p>10k+</p><p>Happy customers</p></div><div><p>98%</p><p>Satisfaction</p></div><div><p>4.9</p><p>Average rating</p></div></div></section>'
+
+    it("warns about a stat strip whose figures the request never gave", () => {
+        const [issue] = proof(landingPage(strip))
+        expect(issue).toMatchObject({ severity: "warning", count: 3 })
+        expect(issue.message).toMatch(/^The proof band has figures the request never gave: "10k\+", "98%", "4\.9"/)
+        expect(issue.message).toContain('make the proof qualitative: a short "Customer quote" slot, a row of partner names, or three checklist claims with no numbers')
+    })
+
+    it("passes figures the brief or the wireframe gave, qualitative proof, prices, and pages that aren't landings", () => {
+        expect(proof(landingPage(strip), "Over 10k+ customers, 98% satisfied, rated 4.9")).toEqual([])
+        expect(proof(landingPage('<section><h2>Trusted by plant lovers</h2><ul><li>Delivered in recycled boxes</li><li>Free swaps</li><li>Care guide in every box</li></ul></section>'))).toEqual([])
+        expect(proof(landingPage('<section><h2>Pricing</h2><div class="grid grid-cols-3"><div><p>$12</p><p>Starter</p></div><div><p>$24</p><p>Grower</p></div></div></section>'))).toEqual([])
+        expect(proof(RUN4_LANDING_INITIAL)).toEqual([])
+        expect(ofKind(validate(landingPage(strip), dashboard, { mode: "initial", pageKind: "dashboard" }), "proof")).toEqual([])
+    })
+
+    it("counts numbers in a section titled as proof", () => {
+        expect(proof(landingPage('<section><h2>Trusted by customers</h2><p>Over 2,000 orders shipped this year</p></section>'))).toEqual([expect.objectContaining({ count: 1 })])
     })
 })
 
