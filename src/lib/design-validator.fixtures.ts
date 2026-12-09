@@ -1,4 +1,11 @@
-import { readFileSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
+import { EVAL_FIXTURES } from "../../scripts/eval-fixtures"
+import { buildDesignContract } from "./design-contract"
+import { validationContextFor } from "./design-generation"
+import { WORKFLOW_PAGE_TYPES, type DesignRequest } from "./design-request"
+import { validate, type Issue } from "./design-validator"
+import { buildImageManifest, designHtmlForPrompt } from "./image-manifest"
+import { outlineImageSlots, truncateOutline } from "./wireframe-outline"
 
 // The designs the live eval on ed09207 wrote on 2026-11-09, as they came back from gemini-2.5-flash
 // for the eval's fixtures (scripts/eval-fixtures.ts), images resolved. They're the validator's test
@@ -78,3 +85,108 @@ export const RUN4_SETTINGS_INITIAL = run4("settings-form-initial")
 export const RUN4_WORKFLOW_SETTINGS = run4("workflow-settings")
 // 9/9 data-node
 export const RUN4_LANDING_INITIAL = run4("landing-initial")
+
+// Run 5 of the live eval (2026-12-04, after P4e merged), as it came back
+const run5 = (name: string) => readFileSync(new URL(`./__fixtures__/eval-2026-12-04/${name}.html`, import.meta.url), "utf8")
+
+// A proof band of figures the request never gave (14 varieties, 2-day dispatch, 30-day guarantee), and
+// two prices it never gave either: $28 and $54
+export const RUN5_LANDING_INITIAL = run5("landing-initial")
+// Its two switches' off tracks, #E7E5E0 on the #FBFAF7 card: 1.21:1
+export const RUN5_SETTINGS_INITIAL = run5("settings-form-initial")
+// after:border-gray-300 on its three switches, and their off tracks at 1.02:1 against the card
+export const RUN5_WORKFLOW_SETTINGS = run5("workflow-settings")
+// Two browser checkboxes with neither an accent color nor appearance-none
+export const RUN5_WORKFLOW_PROFILE = run5("workflow-profile")
+
+// Run 6 of the live eval (2026-12-04, after P4f merged), as it came back
+const run6 = (name: string) => readFileSync(new URL(`./__fixtures__/eval-2026-12-04b/${name}.html`, import.meta.url), "utf8")
+
+// Its two switches' off tracks at 1.35:1 against the card
+export const RUN6_SETTINGS_INITIAL = run6("settings-form-initial")
+// Three switches' off tracks at 1.02:1 against the card
+export const RUN6_WORKFLOW_SETTINGS = run6("workflow-settings")
+
+// Run 6b, eval 6 run again (2026-12-05), as it came back, and as .first the settings form before its repair
+const run6b = (name: string) => readFileSync(new URL(`./__fixtures__/eval-2026-12-05/${name}.html`, import.meta.url), "utf8")
+
+// after:border-gray-300 on its two switches, their off tracks at 1.12:1, and four controls in one card
+export const RUN6B_SETTINGS_INITIAL = run6b("settings-form-initial")
+// The same form before its repair: hover:bg-[var(--c-border)] without the !, which the repair added
+export const RUN6B_SETTINGS_INITIAL_FIRST = run6b("settings-form-initial.first")
+// Set in Inter with #0F766E as its primary, both from its style guide
+export const RUN6B_DASHBOARD_INITIAL = run6b("dense-dashboard-initial")
+
+// --- The sweep: every page the live evals kept, with the eval's request, by today's rules ------------------
+
+// Every run kept here, oldest first, by its directory under __fixtures__
+export const EVAL_RUN_DIRECTORIES = [
+    "eval-2026-11-09", // run 1
+    "eval-2026-11-09b", // run 2
+    "eval-2026-11-12", // run 3
+    "eval-2026-11-12b", // run 4
+    "eval-2026-12-04", // run 5
+    "eval-2026-12-04b", // run 6
+    "eval-2026-12-05", // run 6b
+]
+
+const fixturePage = (path: string) => readFileSync(new URL(`./__fixtures__/${path}`, import.meta.url), "utf8")
+
+// Every page the runs kept, as directory/file, the .first ones (a design before its repair) included
+export const evalPagePaths = () =>
+    EVAL_RUN_DIRECTORIES.flatMap((directory) =>
+        readdirSync(new URL(`./__fixtures__/${directory}/`, import.meta.url))
+            .filter((file) => file.endsWith(".html"))
+            .sort()
+            .map((file) => `${directory}/${file}`),
+    )
+
+// An eval fixture as scripts/eval-generation.ts prepares it, by the name its pages are saved under
+const prepared = (name: string) => {
+    const fixture = EVAL_FIXTURES.find((item) => item.name.replace(/\s+/g, "-") === name)
+    if (!fixture) throw new Error(`No eval fixture is saved as ${name}`)
+    const contract = buildDesignContract(fixture.guide)
+    const outline = truncateOutline(fixture.outline)
+    return { fixture, contract, outline, manifest: buildImageManifest(fixture.images, outlineImageSlots(outline)) }
+}
+
+// The request the eval made for a kept page, built as scripts/eval-generation.ts builds it: a workflow
+// page from its run's landing page, a refine from the page it changed
+export const evalRequestFor = (path: string): Exclude<DesignRequest, { mode: "repair" }> => {
+    const [directory, file] = path.split("/")
+    const page = file.replace(/(\.first)?\.html$/, "")
+    const read = (name: string) => fixturePage(`${directory}/${name}.html`)
+    const workflow = /^workflow-([a-z]+)$/.exec(page)
+    if (workflow) {
+        const main = prepared("landing")
+        const pageType = WORKFLOW_PAGE_TYPES.find((type) => type.split(":")[0].toLowerCase() === workflow[1])
+        if (!pageType) throw new Error(`No workflow page type is called ${workflow[1]}`)
+        return { mode: "workflow", contract: main.contract, manifest: main.manifest, pageType, mainHtml: designHtmlForPrompt(read("landing-initial"), main.manifest), imagesAttached: false }
+    }
+    const round = /^(.+)-(initial|refine)$/.exec(page)
+    if (!round) throw new Error(`${path} isn't a page the eval writes`)
+    const item = prepared(round[1])
+    if (round[2] === "initial") return { mode: "initial", contract: item.contract, manifest: item.manifest, outline: item.outline, hasWireframe: false, imagesAttached: false }
+    return {
+        mode: "refine", contract: item.contract, manifest: item.manifest, message: item.fixture.refine,
+        currentHtml: designHtmlForPrompt(read(`${round[1]}-initial`), item.manifest), outline: item.outline, hasWireframe: false, imagesAttached: false,
+    }
+}
+
+// What the validator finds on a kept page, with the request it was made from
+export const evalPageIssues = (path: string) => {
+    const request = evalRequestFor(path)
+    return validate(fixturePage(path), request.contract, validationContextFor(request))
+}
+
+// A page's issues in one line: how many of each severity, and their kinds in the order the check gives them
+export const issueTally = (issues: Issue[]) =>
+    (["error", "warning"] as const)
+        .map((severity) => {
+            const kinds = issues.filter((issue) => issue.severity === severity).map((issue) => issue.kind)
+            return `${kinds.length} ${severity}${kinds.length === 1 ? "" : "s"}${kinds.length ? ` (${kinds.join(", ")})` : ""}`
+        })
+        .join(", ")
+
+// Every kept page's tally, by directory/file
+export const evalSweep = () => Object.fromEntries(evalPagePaths().map((path) => [path, issueTally(evalPageIssues(path))]))

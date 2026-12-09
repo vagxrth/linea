@@ -1,0 +1,290 @@
+<div data-generated-ui>
+  <style>
+    [data-generated-ui] {
+      font-family: 'Lato', ui-sans-serif, system-ui, sans-serif;
+      --c-background: #EADED3;
+      --c-foreground: #343036;
+      --c-card: #E3D6C9;
+      --c-card-foreground: #343036;
+      --c-popover: #E3D6C9;
+      --c-popover-foreground: #343036;
+      --c-primary: #C58066;
+      --c-primary-foreground: #2D292F;
+      --c-secondary: #5F9873;
+      --c-secondary-foreground: #252525;
+      --c-muted: #E0D4C8;
+      --c-muted-foreground: #615C5E;
+      --c-accent: #E4B77C;
+      --c-accent-foreground: #343036;
+      --c-border: #CDBFB2;
+      --c-input: #E3D6C9;
+      --c-ring: #C58066;
+      --c-destructive: #B3261E;
+      --c-destructive-foreground: #FFFFFF;
+    }
+    .c-bg { background-color: var(--c-background); }
+    .c-fg { color: var(--c-foreground); }
+    .c-card-bg { background-color: var(--c-card); }
+    .c-card-fg { color: var(--c-card-foreground); }
+    .c-popover-bg { background-color: var(--c-popover); }
+    .c-popover-fg { color: var(--c-popover-foreground); }
+    .c-primary-bg { background-color: var(--c-primary); }
+    .c-primary-fg { color: var(--c-primary-foreground); }
+    .c-secondary-bg { background-color: var(--c-secondary); }
+    .c-secondary-fg { color: var(--c-secondary-foreground); }
+    .c-muted-bg { background-color: var(--c-muted); }
+    .c-muted-fg { color: var(--c-muted-foreground); }
+    .c-accent-bg { background-color: var(--c-accent); }
+    .c-accent-fg { color: var(--c-accent-foreground); }
+    .c-destructive-bg { background-color: var(--c-destructive); }
+    .c-destructive-fg { color: var(--c-destructive-foreground); }
+    .c-border { border-color: var(--c-border); }
+    .c-input-bg { background-color: var(--c-input); }
+    .c-ring { outline-color: var(--c-ring); --tw-ring-color: var(--c-ring); }
+
+    .t-h1 {
+      font-family: 'Lato', ui-sans-serif, system-ui, sans-serif;
+      font-size: 3rem;
+      font-weight: 700;
+      line-height: 1.15;
+      letter-spacing: -0.02em;
+    }
+    .t-h2 {
+      font-family: 'Lato', ui-sans-serif, system-ui, sans-serif;
+      font-size: 2.25rem;
+      font-weight: 700;
+      line-height: 1.2;
+      letter-spacing: -0.01em;
+    }
+    .t-h3 {
+      font-family: 'Lato', ui-sans-serif, system-ui, sans-serif;
+      font-size: 1.5rem;
+      font-weight: 600;
+      line-height: 1.3;
+      letter-spacing: normal;
+    }
+    .t-body {
+      font-family: 'Lato', ui-sans-serif, system-ui, sans-serif;
+      font-size: 1.0625rem;
+      font-weight: 400;
+      line-height: 1.6;
+      letter-spacing: normal;
+    }
+    .t-small {
+      font-family: 'Lato', ui-sans-serif, system-ui, sans-serif;
+      font-size: 0.875rem;
+      font-weight: 400;
+      line-height: 1.5;
+      letter-spacing: normal;
+    }
+    .t-button {
+      font-family: 'Lato', ui-sans-serif, system-ui, sans-serif;
+      font-size: 1rem;
+      font-weight: 600;
+      line-height: 1.2;
+      letter-spacing: 0.01em;
+    }
+    .t-label {
+      font-family: 'Lato', ui-sans-serif, system-ui, sans-serif;
+      font-size: 0.875rem;
+      font-weight: 500;
+      line-height: 1.4;
+      letter-spacing: normal;
+    }
+
+    @media (max-width: 640px) {
+      .t-h1 { font-size: 2.25rem; }
+      .t-h2 { font-size: 1.75rem; }
+    }
+  </style>
+
+  <div class="c-bg c-fg min-h-full flex flex-col md:flex-row">
+    <!-- Desktop Sidebar -->
+    <aside class="hidden md:flex flex-col w-64 border-r c-border c-card-bg p-4 justify-between shrink-0">
+      <div class="flex flex-col gap-6">
+        <div class="flex items-center gap-3 px-2 py-1">
+          <div class="w-8 h-8 rounded-full c-primary-bg flex items-center justify-center t-button c-primary-fg">T</div>
+          <span class="t-h3 text-lg font-bold">Terra Bloom</span>
+        </div>
+        <nav class="flex flex-col gap-1 t-label">
+          <a href="#" class="px-3 py-2 rounded-lg c-primary-bg c-primary-fg font-medium">Dashboard</a>
+          <a href="#" class="px-3 py-2 rounded-lg hover:!bg-[var(--c-muted)] hover:!text-[var(--c-foreground)]">Inventory</a>
+          <a href="#" class="px-3 py-2 rounded-lg hover:!bg-[var(--c-muted)] hover:!text-[var(--c-foreground)]">Orders</a>
+          <a href="#" class="px-3 py-2 rounded-lg hover:!bg-[var(--c-muted)] hover:!text-[var(--c-foreground)]">Partners</a>
+          <a href="#" class="px-3 py-2 rounded-lg hover:!bg-[var(--c-muted)] hover:!text-[var(--c-foreground)]">Settings</a>
+        </nav>
+      </div>
+      <div class="px-3 py-2 border-t c-border">
+        <p class="t-small c-muted-fg">Greenhouse Studio #3</p>
+        <p class="t-label font-semibold">Portland, Oregon</p>
+      </div>
+    </aside>
+
+    <!-- Mobile Top Navigation Strip -->
+    <div class="md:hidden flex items-center justify-between p-4 border-b c-border c-card-bg">
+      <div class="flex items-center gap-2">
+        <div class="w-7 h-7 rounded-full c-primary-bg flex items-center justify-center t-small c-primary-fg font-bold">T</div>
+        <span class="t-button">Dashboard</span>
+      </div>
+      <div class="flex items-center gap-3 t-small">
+        <a href="#" class="font-semibold">Home</a>
+        <a href="#" class="c-muted-fg">Orders</a>
+        <a href="#" class="c-muted-fg">Stock</a>
+      </div>
+    </div>
+
+    <!-- Main Content Area -->
+    <main class="flex-1 flex flex-col min-w-0">
+      <!-- Top Bar -->
+      <header class="p-4 md:p-6 border-b c-border flex items-center justify-between c-card-bg">
+        <div>
+          <h1 class="t-h2">Greenhouse Operations</h1>
+          <p class="t-small c-muted-fg">Real-time metrics for low-light plant batches and order fulfillment</p>
+        </div>
+        <div class="hidden sm:flex items-center gap-3">
+          <button class="c-secondary-bg c-secondary-fg rounded-lg px-4 py-2 t-button hover:opacity-90">Export Report</button>
+        </div>
+      </header>
+
+      <!-- Dashboard Content -->
+      <div class="p-4 md:p-6 flex flex-col gap-6">
+        <!-- KPI Cards Grid -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div class="c-card-bg c-card-fg rounded-xl p-4 border c-border flex flex-col gap-2">
+            <span class="t-label c-muted-fg">Active Shipments</span>
+            <span class="t-h2">142</span>
+            <span class="t-small c-muted-fg">+12% vs last month</span>
+          </div>
+
+          <div class="c-card-bg c-card-fg rounded-xl p-4 border c-border flex flex-col gap-2">
+            <span class="t-label c-muted-fg">Low-Light Inventory</span>
+            <span class="t-h2">1,280</span>
+            <span class="t-small c-muted-fg">↓ 3 from last week</span>
+          </div>
+
+          <div class="c-card-bg c-card-fg rounded-xl p-4 border c-border flex flex-col gap-2">
+            <span class="t-label c-muted-fg">Weekly Greenhouse Orders</span>
+            <span class="t-h2">84</span>
+            <span class="t-small c-muted-fg">+8% vs last week</span>
+          </div>
+
+          <div class="c-card-bg c-card-fg rounded-xl p-4 border c-border flex flex-col gap-2">
+            <span class="t-label c-muted-fg">Active Studio Partners</span>
+            <span class="t-h2">29</span>
+            <span class="t-small c-muted-fg">Stable capacity</span>
+          </div>
+        </div>
+
+        <!-- Chart Section -->
+        <section class="c-card-bg c-card-fg rounded-xl p-4 md:p-6 border c-border flex flex-col gap-4">
+          <div class="flex flex-col md:flex-row md:items-center justify-between gap-2">
+            <div>
+              <h3 class="t-h3">Weekly Fulfillment Volume</h3>
+              <p class="t-small c-muted-fg">Potted specimen units dispatched per week</p>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <span class="c-muted-bg c-muted-fg t-small px-3 py-1 rounded-full">Pothos</span>
+              <span class="c-muted-bg c-muted-fg t-small px-3 py-1 rounded-full">Snake Plant</span>
+              <span class="c-muted-bg c-muted-fg t-small px-3 py-1 rounded-full">ZZ Plant</span>
+            </div>
+          </div>
+
+          <!-- Bar Chart -->
+          <div class="h-48 flex items-end justify-between gap-2 md:gap-4 pt-8 px-2 border-b c-border">
+            <div class="flex flex-col items-center h-full justify-end gap-2 flex-1">
+              <span class="t-small c-muted-fg">48</span>
+              <div class="w-full max-w-[48px] h-24 c-primary-bg rounded-t-lg"></div>
+              <span class="t-small c-muted-fg">Week 1</span>
+            </div>
+            <div class="flex flex-col items-center h-full justify-end gap-2 flex-1">
+              <span class="t-small c-muted-fg">62</span>
+              <div class="w-full max-w-[48px] h-32 c-primary-bg rounded-t-lg"></div>
+              <span class="t-small c-muted-fg">Week 2</span>
+            </div>
+            <div class="flex flex-col items-center h-full justify-end gap-2 flex-1">
+              <span class="t-small c-muted-fg">55</span>
+              <div class="w-full max-w-[48px] h-28 c-primary-bg rounded-t-lg"></div>
+              <span class="t-small c-muted-fg">Week 3</span>
+            </div>
+            <div class="flex flex-col items-center h-full justify-end gap-2 flex-1">
+              <span class="t-small c-muted-fg">78</span>
+              <div class="w-full max-w-[48px] h-40 c-primary-bg rounded-t-lg"></div>
+              <span class="t-small c-muted-fg">Week 4</span>
+            </div>
+            <div class="flex flex-col items-center h-full justify-end gap-2 flex-1">
+              <span class="t-small c-muted-fg">84</span>
+              <div class="w-full max-w-[48px] h-44 c-primary-bg rounded-t-lg"></div>
+              <span class="t-small c-muted-fg">Week 5</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Recent Activity Table Section -->
+        <section class="c-card-bg c-card-fg rounded-xl p-4 md:p-6 border c-border flex flex-col gap-4">
+          <div class="flex items-center justify-between">
+            <div>
+              <h3 class="t-h3">Recent Orders</h3>
+              <p class="t-small c-muted-fg">Latest batch dispatches to institutional and studio partners</p>
+            </div>
+          </div>
+
+          <div class="relative">
+            <div class="overflow-x-auto">
+              <table class="w-full text-left t-small whitespace-nowrap">
+                <thead>
+                  <tr class="border-b c-border c-muted-fg">
+                    <th class="py-3 px-3 font-semibold">Partner Organization</th>
+                    <th class="py-3 px-3 font-semibold">Batch Type</th>
+                    <th class="py-3 px-3 font-semibold">Units</th>
+                    <th class="py-3 px-3 font-semibold">Date</th>
+                    <th class="py-3 px-3 font-semibold">Status</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y c-border">
+                  <tr>
+                    <td class="py-3 px-3 font-medium">Northwind Traders</td>
+                    <td class="py-3 px-3">Potted Pothos (6-inch)</td>
+                    <td class="py-3 px-3">24</td>
+                    <td class="py-3 px-3 c-muted-fg">Today, 10:45 AM</td>
+                    <td class="py-3 px-3">
+                      <span class="c-secondary-bg c-secondary-fg px-2.5 py-1 rounded-full text-xs font-semibold">Dispatched</span>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td class="py-3 px-3 font-medium">Bluebird Bakery</td>
+                    <td class="py-3 px-3">Trio Bundle</td>
+                    <td class="py-3 px-3">6</td>
+                    <td class="py-3 px-3 c-muted-fg">Yesterday, 3:15 PM</td>
+                    <td class="py-3 px-3">
+                      <span class="c-secondary-bg c-secondary-fg px-2.5 py-1 rounded-full text-xs font-semibold">Dispatched</span>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td class="py-3 px-3 font-medium">Harbor & Pine</td>
+                    <td class="py-3 px-3">Snake Plant Laurentii</td>
+                    <td class="py-3 px-3">18</td>
+                    <td class="py-3 px-3 c-muted-fg">Oct 24, 2023</td>
+                    <td class="py-3 px-3">
+                      <span class="c-muted-bg c-muted-fg px-2.5 py-1 rounded-full text-xs font-semibold">Processing</span>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td class="py-3 px-3 font-medium">Stone Creek Cafe</td>
+                    <td class="py-3 px-3">ZZ Plant Zenzi</td>
+                    <td class="py-3 px-3">12</td>
+                    <td class="py-3 px-3 c-muted-fg">Oct 22, 2023</td>
+                    <td class="py-3 px-3">
+                      <span class="c-secondary-bg c-secondary-fg px-2.5 py-1 rounded-full text-xs font-semibold">Dispatched</span>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <!-- Right Edge Fade for Mobile Table Scroll -->
+            <div class="absolute inset-y-0 right-0 w-8 pointer-events-none bg-gradient-to-l from-[var(--c-card)] to-transparent md:hidden"></div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>

@@ -1,0 +1,230 @@
+<div data-generated-ui class="c-bg c-fg min-h-screen">
+  <style>
+    [data-generated-ui] {
+      font-family: 'Lato', ui-sans-serif, system-ui, sans-serif;
+      --c-background: #EADED3;
+      --c-foreground: #343036;
+      --c-card: #E3D6C9;
+      --c-card-foreground: #343036;
+      --c-popover: #E3D6C9;
+      --c-popover-foreground: #343036;
+      --c-primary: #C58066;
+      --c-primary-foreground: #2D292F;
+      --c-secondary: #5F9873;
+      --c-secondary-foreground: #252525;
+      --c-muted: #E0D4C8;
+      --c-muted-foreground: #615C5E;
+      --c-accent: #E4B77C;
+      --c-accent-foreground: #343036;
+      --c-border: #CDBFB2;
+      --c-input: #E3D6C9;
+      --c-ring: #C58066;
+      --c-destructive: #B3261E;
+      --c-destructive-foreground: #FFFFFF;
+    }
+    .c-bg { background-color: var(--c-background); }
+    .c-fg { color: var(--c-foreground); }
+    .c-card-bg { background-color: var(--c-card); }
+    .c-card-fg { color: var(--c-card-foreground); }
+    .c-popover-bg { background-color: var(--c-popover); }
+    .c-popover-fg { color: var(--c-popover-foreground); }
+    .c-primary-bg { background-color: var(--c-primary); }
+    .c-primary-fg { color: var(--c-primary-foreground); }
+    .c-secondary-bg { background-color: var(--c-secondary); }
+    .c-secondary-fg { color: var(--c-secondary-foreground); }
+    .c-muted-bg { background-color: var(--c-muted); }
+    .c-muted-fg { color: var(--c-muted-foreground); }
+    .c-accent-bg { background-color: var(--c-accent); }
+    .c-accent-fg { color: var(--c-accent-foreground); }
+    .c-border { border-color: var(--c-border); }
+    .c-input-bg { background-color: var(--c-input); }
+    .c-ring { outline-color: var(--c-ring); --tw-ring-color: var(--c-ring); }
+    .c-destructive-bg { background-color: var(--c-destructive); }
+    .c-destructive-fg { color: var(--c-destructive-foreground); }
+
+    .t-h1 { font-family: 'Lato', ui-sans-serif, system-ui, sans-serif; font-size: 3rem; font-weight: 700; line-height: 1.15; letter-spacing: -0.02em; }
+    .t-h2 { font-family: 'Lato', ui-sans-serif, system-ui, sans-serif; font-size: 2.25rem; font-weight: 700; line-height: 1.2; letter-spacing: -0.01em; }
+    .t-h3 { font-family: 'Lato', ui-sans-serif, system-ui, sans-serif; font-size: 1.5rem; font-weight: 600; line-height: 1.3; letter-spacing: normal; }
+    .t-body { font-family: 'Lato', ui-sans-serif, system-ui, sans-serif; font-size: 1.0625rem; font-weight: 400; line-height: 1.6; letter-spacing: normal; }
+    .t-small { font-family: 'Lato', ui-sans-serif, system-ui, sans-serif; font-size: 0.875rem; font-weight: 400; line-height: 1.5; letter-spacing: normal; }
+    .t-button { font-family: 'Lato', ui-sans-serif, system-ui, sans-serif; font-size: 1rem; font-weight: 600; line-height: 1.2; letter-spacing: 0.01em; }
+    .t-label { font-family: 'Lato', ui-sans-serif, system-ui, sans-serif; font-size: 0.875rem; font-weight: 500; line-height: 1.4; letter-spacing: normal; }
+
+    @media (max-width: 640px) {
+      .t-h1 { font-size: 2.25rem; }
+      .t-h2 { font-size: 1.75rem; }
+    }
+  </style>
+
+  <!-- Navbar -->
+  <nav data-node="nav01" class="mx-auto max-w-7xl px-4 py-4 flex items-center justify-between border-b c-border">
+    <div data-node="logo01" class="flex items-center gap-2">
+      <span class="inline-block w-8 h-8 rounded-full c-secondary-bg flex items-center justify-center text-sm font-bold">🌿</span>
+      <span class="t-button font-bold tracking-wide">TerraRoot</span>
+    </div>
+    <div class="hidden md:flex items-center gap-8">
+      <a href="#" class="t-small c-fg hover:!text-[var(--c-primary)] transition-colors">Plants</a>
+      <a href="#" class="t-small c-fg hover:!text-[var(--c-primary)] transition-colors">Care Guide</a>
+      <a href="#" class="t-small c-fg hover:!text-[var(--c-primary)] transition-colors">Account</a>
+    </div>
+    <div>
+      <a href="#" class="t-button c-primary-bg c-primary-fg px-4 py-2 rounded-lg inline-block">Shop plants</a>
+    </div>
+  </nav>
+
+  <main class="mx-auto max-w-7xl p-4 md:p-6">
+    <!-- Breadcrumb / Back -->
+    <div class="mb-6 flex items-center gap-2 t-small c-muted-fg">
+      <a href="#" class="hover:underline">Dashboard</a>
+      <span>/</span>
+      <span class="c-fg font-medium">Profile</span>
+    </div>
+
+    <!-- Page Header -->
+    <div class="mb-8">
+      <h1 class="t-h1 mb-2">Account profile</h1>
+      <p class="t-body c-muted-fg">Manage your team details, contact information, and review recent account activity.</p>
+    </div>
+
+    <!-- Header Card: Initials, business name, role, fact -->
+    <div class="c-card-bg c-card-fg p-6 md:p-8 rounded-xl border c-border mb-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+      <div class="flex items-center gap-4">
+        <div class="w-16 h-16 rounded-full c-primary-bg c-primary-fg flex items-center justify-center t-h3 font-bold">
+          NW
+        </div>
+        <div>
+          <h2 class="t-h3 mb-1">Northwind Traders</h2>
+          <p class="t-small c-muted-fg">Wholesale account holder • Member since March 2023</p>
+        </div>
+      </div>
+      <div>
+        <a href="#edit-profile" class="t-button c-primary-bg c-primary-fg px-4 py-2 rounded-lg inline-block">Edit business details</a>
+      </div>
+    </div>
+
+    <!-- Main Grid: Details & Activity -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      
+      <!-- Left Column: Details (2 cols wide) -->
+      <div class="lg:col-span-2 flex flex-col gap-6">
+        <div class="c-card-bg c-card-fg p-6 rounded-xl border c-border">
+          <div class="flex items-center justify-between mb-4 pb-4 border-b c-border">
+            <h3 class="t-h3">Account details</h3>
+            <span class="t-small c-secondary-bg c-secondary-fg px-2.5 py-1 rounded-full">Active plan</span>
+          </div>
+
+          <div class="flex flex-col gap-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between py-2 border-b c-border gap-1">
+              <div>
+                <span class="t-label c-muted-fg block">Account email</span>
+                <span class="t-body">orders@northwindtraders.co</span>
+              </div>
+              <a href="#" class="t-small font-semibold hover:underline">Change email</a>
+            </div>
+
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between py-2 border-b c-border gap-1">
+              <div>
+                <span class="t-label c-muted-fg block">Location</span>
+                <span class="t-body">Portland, Oregon</span>
+              </div>
+              <a href="#" class="t-small font-semibold hover:underline">Update location</a>
+            </div>
+
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between py-2 border-b c-border gap-1">
+              <div>
+                <span class="t-label c-muted-fg block">Time zone</span>
+                <span class="t-body">Pacific Standard Time (PST)</span>
+              </div>
+              <a href="#" class="t-small font-semibold hover:underline">Change zone</a>
+            </div>
+
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between py-2 gap-1">
+              <div>
+                <span class="t-label c-muted-fg block">Shipping address</span>
+                <span class="t-body">100 Pine Street, Suite 400, Portland, OR 97204</span>
+              </div>
+              <a href="#" class="t-small font-semibold hover:underline">Edit address</a>
+            </div>
+          </div>
+        </div>
+
+        <!-- Preferences Form Section -->
+        <div id="edit-profile" class="c-card-bg c-card-fg p-6 rounded-xl border c-border">
+          <h3 class="t-h3 mb-2">Notification settings</h3>
+          <p class="t-body c-muted-fg mb-6">Control how your team receives dispatch and care alerts.</p>
+          
+          <form class="flex flex-col gap-4">
+            <div class="flex items-center gap-3">
+              <input type="checkbox" id="notif-dispatch" checked class="w-4 h-4 rounded c-input-bg c-ring">
+              <label for="notif-dispatch" class="t-body">Send dispatch notifications to orders@northwindtraders.co</label>
+            </div>
+            <div class="flex items-center gap-3">
+              <input type="checkbox" id="notif-care" checked class="w-4 h-4 rounded c-input-bg c-ring">
+              <label for="notif-care" class="t-body">Include seasonal care guidelines with invoice summaries</label>
+            </div>
+            <div class="pt-4">
+              <button type="button" class="t-button c-primary-bg c-primary-fg px-4 py-2 rounded-lg">Save preferences</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <!-- Right Column: Recent Activity (1 col wide) -->
+      <div class="flex flex-col gap-6">
+        <div class="c-card-bg c-card-fg p-6 rounded-xl border c-border">
+          <h3 class="t-h3 mb-4">Recent activity</h3>
+          
+          <div class="flex flex-col gap-4">
+            <div class="pb-3 border-b c-border flex flex-col gap-1">
+              <div class="flex items-center justify-between">
+                <span class="t-small font-semibold">Order placed</span>
+                <span class="t-small c-muted-fg">Yesterday</span>
+              </div>
+              <p class="t-small c-muted-fg">Purchased 12x Snake Plant (6-inch)</p>
+            </div>
+
+            <div class="pb-3 border-b c-border flex flex-col gap-1">
+              <div class="flex items-center justify-between">
+                <span class="t-small font-semibold">Address updated</span>
+                <span class="t-small c-muted-fg">3 days ago</span>
+              </div>
+              <p class="t-small c-muted-fg">Suite number added to shipping profile</p>
+            </div>
+
+            <div class="pb-3 border-b c-border flex flex-col gap-1">
+              <div class="flex items-center justify-between">
+                <span class="t-small font-semibold">Password changed</span>
+                <span class="t-small c-muted-fg">2 weeks ago</span>
+              </div>
+              <p class="t-small c-muted-fg">Security credentials successfully updated</p>
+            </div>
+
+            <div class="flex flex-col gap-1">
+              <div class="flex items-center justify-between">
+                <span class="t-small font-semibold">Account created</span>
+                <span class="t-small c-muted-fg">March 14, 2023</span>
+              </div>
+              <p class="t-small c-muted-fg">Initial wholesale profile registration</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </main>
+
+  <!-- Footer -->
+  <footer class="border-t c-border py-12 px-6 mt-16">
+    <div class="mx-auto max-w-7xl flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
+      <div>
+        <span class="t-button font-bold block mb-2">TerraRoot</span>
+        <p class="t-small c-muted-fg">Grown for indoor spaces without direct sun.</p>
+      </div>
+      <div class="flex gap-8 t-small">
+        <a href="#" class="c-fg hover:!text-[var(--c-primary)]">Contact</a>
+        <a href="#" class="c-fg hover:!text-[var(--c-primary)]">Care guides</a>
+        <a href="#" class="c-fg hover:!text-[var(--c-primary)]">Shipping policy</a>
+      </div>
+    </div>
+  </footer>
+</div>

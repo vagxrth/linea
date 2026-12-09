@@ -1,0 +1,198 @@
+<div data-generated-ui>
+<style>
+[data-generated-ui] {
+  font-family: 'Work Sans', ui-sans-serif, system-ui, sans-serif;
+  --c-background: #FBFAF7;
+  --c-foreground: #1D1D1F;
+  --c-card: #FBFAF7;
+  --c-card-foreground: #1D1D1F;
+  --c-popover: #FBFAF7;
+  --c-popover-foreground: #1D1D1F;
+  --c-primary: #4F6F52;
+  --c-primary-foreground: #FFFFFF;
+  --c-secondary: #E7E5E0;
+  --c-secondary-foreground: #3A3A3C;
+  --c-muted: #EEEDEA;
+  --c-muted-foreground: #6B6A6B;
+  --c-accent: #C9A27E;
+  --c-accent-foreground: #403E3C;
+  --c-destructive: #A3412D;
+  --c-destructive-foreground: #FFFFFF;
+  --c-border: #DAD9D7;
+  --c-input: #DAD9D7;
+  --c-ring: #4F6F52;
+}
+
+[data-generated-ui] .c-bg { background-color: var(--c-background); }
+[data-generated-ui] .c-fg { color: var(--c-foreground); }
+[data-generated-ui] .c-card-bg { background-color: var(--c-card); }
+[data-generated-ui] .c-card-fg { color: var(--c-card-foreground); }
+[data-generated-ui] .c-popover-bg { background-color: var(--c-popover); }
+[data-generated-ui] .c-popover-fg { color: var(--c-popover-foreground); }
+[data-generated-ui] .c-primary-bg { background-color: var(--c-primary); }
+[data-generated-ui] .c-primary-fg { color: var(--c-primary-foreground); }
+[data-generated-ui] .c-secondary-bg { background-color: var(--c-secondary); }
+[data-generated-ui] .c-secondary-fg { color: var(--c-secondary-foreground); }
+[data-generated-ui] .c-muted-bg { background-color: var(--c-muted); }
+[data-generated-ui] .c-muted-fg { color: var(--c-muted-foreground); }
+[data-generated-ui] .c-accent-bg { background-color: var(--c-accent); }
+[data-generated-ui] .c-accent-fg { color: var(--c-accent-foreground); }
+[data-generated-ui] .c-destructive-bg { background-color: var(--c-destructive); }
+[data-generated-ui] .c-destructive-fg { color: var(--c-destructive-foreground); }
+[data-generated-ui] .c-border { border-color: var(--c-border); }
+[data-generated-ui] .c-input-bg { background-color: var(--c-input); }
+[data-generated-ui] .c-ring { outline-color: var(--c-ring); --tw-ring-color: var(--c-ring); }
+
+[data-generated-ui] .t-h1 {
+  font-family: 'Source Serif 4', ui-serif, Georgia, serif;
+  font-size: 2rem;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: normal;
+}
+[data-generated-ui] .t-h2 {
+  font-family: 'Source Serif 4', ui-serif, Georgia, serif;
+  font-size: 1.875rem;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: normal;
+}
+[data-generated-ui] .t-h3 {
+  font-family: 'Source Serif 4', ui-serif, Georgia, serif;
+  font-size: 1.5rem;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: normal;
+}
+[data-generated-ui] .t-body {
+  font-family: 'Work Sans', ui-sans-serif, system-ui, sans-serif;
+  font-size: 1rem;
+  font-weight: 400;
+  line-height: 1.55;
+  letter-spacing: normal;
+}
+[data-generated-ui] .t-small {
+  font-family: 'Work Sans', ui-sans-serif, system-ui, sans-serif;
+  font-size: 0.875rem;
+  font-weight: 400;
+  line-height: 1.4;
+  letter-spacing: normal;
+}
+[data-generated-ui] .t-button {
+  font-family: 'Work Sans', ui-sans-serif, system-ui, sans-serif;
+  font-size: 1rem;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: normal;
+}
+[data-generated-ui] .t-label {
+  font-family: 'Work Sans', ui-sans-serif, system-ui, sans-serif;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: normal;
+}
+
+@media (max-width: 640px) {
+  [data-generated-ui] .t-h1 { font-size: 1.5rem; }
+  [data-generated-ui] .t-h2 { font-size: 1.4rem; }
+}
+</style>
+
+<div class="c-bg c-fg min-h-screen py-10 px-4 md:px-8">
+  <div class="mx-auto max-w-7xl">
+    
+    <!-- Title -->
+    <header class="mb-8" data-node="ttl001">
+      <h1 class="t-h1 c-fg">Account settings</h1>
+      <p class="t-small c-muted-fg mt-1">Manage your profile details and notification preferences.</p>
+    </header>
+
+    <main class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+      
+      <!-- Form Section -->
+      <div class="lg:col-span-2 c-card-bg c-card-fg p-6 md:p-8 rounded-xl border c-border shadow-sm" data-node="form01">
+        <h2 class="t-h3 c-fg mb-6">Profile Information</h2>
+        
+        <form class="space-y-6">
+          <!-- Name Field -->
+          <div class="space-y-1.5" data-node="inp-n">
+            <label for="name-input" class="t-label c-fg block" data-node="lbl-n">Name</label>
+            <input id="name-input" type="text" value="Studio North" class="w-full h-10 px-3 rounded-lg border c-border c-card-bg c-fg t-body focus:outline-none focus:ring-2 focus:ring-[var(--c-ring)]" />
+          </div>
+
+          <!-- Email Field -->
+          <div class="space-y-1.5" data-node="inp-e">
+            <label for="email-input" class="t-label c-fg block" data-node="lbl-e">Email</label>
+            <input id="email-input" type="email" value="contact@studionorth.co" class="w-full h-10 px-3 rounded-lg border c-border c-card-bg c-fg t-body focus:outline-none focus:ring-2 focus:ring-[var(--c-ring)]" />
+          </div>
+
+          <hr class="border-t c-border my-6">
+
+          <h3 class="t-h3 c-fg mb-4">Notifications</h3>
+
+          <!-- Toggle 1 -->
+          <div class="flex items-center space-x-3 py-2" data-node="tgl-1">
+            <label class="relative inline-flex items-center cursor-pointer">
+              <input type="checkbox" checked class="sr-only peer" id="toggle-design-ready">
+              <div class="w-11 h-6 c-muted-bg rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:!bg-[var(--c-primary)]"></div>
+            </label>
+            <label for="toggle-design-ready" class="t-body c-fg cursor-pointer select-none" data-node="tgl-1t">Email me when a design is ready</label>
+          </div>
+
+          <!-- Toggle 2 -->
+          <div class="flex items-center space-x-3 py-2" data-node="tgl-2">
+            <label class="relative inline-flex items-center cursor-pointer">
+              <input type="checkbox" class="sr-only peer" id="toggle-weekly-summary">
+              <div class="w-11 h-6 c-muted-bg rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:!bg-[var(--c-primary)]"></div>
+            </label>
+            <label for="toggle-weekly-summary" class="t-body c-fg cursor-pointer select-none" data-node="tgl-2t">Weekly summary</label>
+          </div>
+
+          <div class="pt-4">
+            <button type="button" class="h-10 px-6 c-primary-bg c-primary-fg t-button rounded-lg transition-opacity hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-[var(--c-ring)]" data-node="save01">
+              <span data-node="save-t">Save changes</span>
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Plan Card Section -->
+      <div class="space-y-6">
+        <div class="c-card-bg c-card-fg p-6 rounded-xl border c-border shadow-sm flex flex-col justify-between" data-node="plan01">
+          <div>
+            <div class="flex items-center justify-between mb-4">
+              <h2 class="t-h3 c-fg" data-node="plan-t">Plan: Free</h2>
+              <span class="px-2.5 py-1 rounded-full t-small c-secondary-bg c-secondary-fg font-medium">Active</span>
+            </div>
+            <p class="t-body c-muted-fg mb-6">Current tier for individual creators and small layout projects.</p>
+            
+            <ul class="space-y-2 mb-6 t-small c-fg">
+              <li class="flex items-center">
+                <span class="mr-2 c-primary-fg c-primary-bg rounded-full w-4 h-4 inline-flex items-center justify-center text-xs">✓</span>
+                3 active design boards
+              </li>
+              <li class="flex items-center">
+                <span class="mr-2 c-primary-fg c-primary-bg rounded-full w-4 h-4 inline-flex items-center justify-center text-xs">✓</span>
+                Standard export formats
+              </li>
+              <li class="flex items-center">
+                <span class="mr-2 c-primary-fg c-primary-bg rounded-full w-4 h-4 inline-flex items-center justify-center text-xs">✓</span>
+                Community support
+              </li>
+            </ul>
+          </div>
+
+          <div>
+            <button type="button" class="w-full h-10 px-4 c-secondary-bg c-secondary-fg t-button rounded-lg transition-colors hover:!bg-[var(--c-border)] focus:outline-none focus:ring-2 focus:ring-[var(--c-ring)] text-center" data-node="upgr01">
+              Upgrade plan
+            </button>
+          </div>
+        </div>
+      </div>
+
+    </main>
+
+  </div>
+</div>
+</div>

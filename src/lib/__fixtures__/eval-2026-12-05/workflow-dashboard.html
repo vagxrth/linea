@@ -1,0 +1,311 @@
+<div data-generated-ui>
+  <style>
+    [data-generated-ui] {
+      font-family: 'Lato', ui-sans-serif, system-ui, sans-serif;
+      --c-background: #EADED3;
+      --c-foreground: #343036;
+      --c-card: #E3D6C9;
+      --c-card-foreground: #343036;
+      --c-popover: #E3D6C9;
+      --c-popover-foreground: #343036;
+      --c-primary: #C58066;
+      --c-primary-foreground: #2D292F;
+      --c-secondary: #5F9873;
+      --c-secondary-foreground: #252525;
+      --c-muted: #E0D4C8;
+      --c-muted-foreground: #615C5E;
+      --c-accent: #E4B77C;
+      --c-accent-foreground: #343036;
+      --c-border: #CDBFB2;
+      --c-input: #E3D6C9;
+      --c-ring: #C58066;
+      --c-destructive: #B3261E;
+      --c-destructive-foreground: #FFFFFF;
+    }
+    .c-bg { background-color: var(--c-background); }
+    .c-fg { color: var(--c-foreground); }
+    .c-card-bg { background-color: var(--c-card); }
+    .c-card-fg { color: var(--c-card-foreground); }
+    .c-popover-bg { background-color: var(--c-popover); }
+    .c-popover-fg { color: var(--c-popover-foreground); }
+    .c-primary-bg { background-color: var(--c-primary); }
+    .c-primary-fg { color: var(--c-primary-foreground); }
+    .c-secondary-bg { background-color: var(--c-secondary); }
+    .c-secondary-fg { color: var(--c-secondary-foreground); }
+    .c-muted-bg { background-color: var(--c-muted); }
+    .c-muted-fg { color: var(--c-muted-foreground); }
+    .c-accent-bg { background-color: var(--c-accent); }
+    .c-accent-fg { color: var(--c-accent-foreground); }
+    .c-destructive-bg { background-color: var(--c-destructive); }
+    .c-destructive-fg { color: var(--c-destructive-foreground); }
+    .c-border { border-color: var(--c-border); }
+    .c-input-bg { background-color: var(--c-input); }
+    .c-ring { outline-color: var(--c-ring); --tw-ring-color: var(--c-ring); }
+
+    .t-h1 {
+      font-family: 'Lato', ui-sans-serif, system-ui, sans-serif;
+      font-size: 3rem;
+      font-weight: 700;
+      line-height: 1.15;
+      letter-spacing: -0.02em;
+    }
+    .t-h2 {
+      font-family: 'Lato', ui-sans-serif, system-ui, sans-serif;
+      font-size: 2.25rem;
+      font-weight: 700;
+      line-height: 1.2;
+      letter-spacing: -0.01em;
+    }
+    .t-h3 {
+      font-family: 'Lato', ui-sans-serif, system-ui, sans-serif;
+      font-size: 1.5rem;
+      font-weight: 600;
+      line-height: 1.3;
+      letter-spacing: normal;
+    }
+    .t-body {
+      font-family: 'Lato', ui-sans-serif, system-ui, sans-serif;
+      font-size: 1.0625rem;
+      font-weight: 400;
+      line-height: 1.6;
+      letter-spacing: normal;
+    }
+    .t-small {
+      font-family: 'Lato', ui-sans-serif, system-ui, sans-serif;
+      font-size: 0.875rem;
+      font-weight: 400;
+      line-height: 1.5;
+      letter-spacing: normal;
+    }
+    .t-button {
+      font-family: 'Lato', ui-sans-serif, system-ui, sans-serif;
+      font-size: 1rem;
+      font-weight: 600;
+      line-height: 1.2;
+      letter-spacing: 0.01em;
+    }
+    .t-label {
+      font-family: 'Lato', ui-sans-serif, system-ui, sans-serif;
+      font-size: 0.875rem;
+      font-weight: 500;
+      line-height: 1.4;
+      letter-spacing: normal;
+    }
+
+    @media (max-width: 640px) {
+      .t-h1 { font-size: 2.25rem; }
+      .t-h2 { font-size: 1.75rem; }
+    }
+  </style>
+
+  <div class="c-bg c-fg min-h-full flex flex-col">
+    <!-- Navbar / Header -->
+    <nav data-node="nav-dashboard" class="c-card-bg border-b c-border px-6 py-4 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <div class="w-8 h-8 rounded-full c-primary-bg flex items-center justify-center c-primary-fg font-bold">T</div>
+        <span class="t-h3">Terra Bloom</span>
+        <span class="c-muted-bg c-muted-fg px-2.5 py-0.5 rounded-full t-small font-semibold">Dashboard</span>
+      </div>
+      <div class="hidden md:flex items-center gap-6 t-small">
+        <a href="#" class="c-fg font-semibold">Overview</a>
+        <a href="#" class="c-muted-fg hover:!text-[var(--c-foreground)]">Inventory</a>
+        <a href="#" class="c-muted-fg hover:!text-[var(--c-foreground)]">Orders</a>
+        <a href="#" class="c-muted-fg hover:!text-[var(--c-foreground)]">Settings</a>
+      </div>
+      <div>
+        <a href="#" class="c-primary-bg c-primary-fg px-4 py-2 rounded-lg t-button inline-block">Export Report</a>
+      </div>
+    </nav>
+
+    <!-- Mobile Navigation Strip -->
+    <div class="md:hidden flex items-center gap-4 px-4 py-2 c-muted-bg border-b c-border t-small overflow-x-auto">
+      <a href="#" class="c-fg font-semibold whitespace-nowrap">Overview</a>
+      <a href="#" class="c-muted-fg whitespace-nowrap">Inventory</a>
+      <a href="#" class="c-muted-fg whitespace-nowrap">Orders</a>
+      <a href="#" class="c-muted-fg whitespace-nowrap">Settings</a>
+    </div>
+
+    <!-- Main Dashboard Content -->
+    <main class="mx-auto max-w-7xl px-4 md:px-6 py-8 flex-grow w-full flex flex-col gap-8">
+      
+      <!-- Top Section / Title -->
+      <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <div>
+          <h1 class="t-h1">Inventory & Sales Dashboard</h1>
+          <p class="t-body c-muted-fg">Key figures, order activity, and stock levels for low-light houseplants.</p>
+        </div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <span class="c-secondary-bg c-secondary-fg px-3 py-1.5 rounded-lg t-small font-semibold">Last 30 Days</span>
+          <button class="c-card-bg c-card-fg border c-border px-3 py-1.5 rounded-lg t-small font-semibold">Filter view</button>
+        </div>
+      </div>
+
+      <!-- KPI Cards -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="c-card-bg c-card-fg p-4 rounded-xl border c-border flex flex-col gap-2">
+          <span class="t-label c-muted-fg">Total Plants Shipped</span>
+          <span class="t-h3">1,428</span>
+          <span class="t-small c-muted-fg">+12% vs last month</span>
+        </div>
+        <div class="c-card-bg c-card-fg p-4 rounded-xl border c-border flex flex-col gap-2">
+          <span class="t-label c-muted-fg">Active Wholesale Accounts</span>
+          <span class="t-h3">64</span>
+          <span class="t-small c-muted-fg">+4 from last week</span>
+        </div>
+        <div class="c-card-bg c-card-fg p-4 rounded-xl border c-border flex flex-col gap-2">
+          <span class="t-label c-muted-fg">Low-Light Stock Rate</span>
+          <span class="t-h3">94.2%</span>
+          <span class="t-small c-muted-fg">↓ 1.5% from last month</span>
+        </div>
+        <div class="c-card-bg c-card-fg p-4 rounded-xl border c-border flex flex-col gap-2">
+          <span class="t-label c-muted-fg">Monthly Revenue</span>
+          <span class="t-h3">$42,850</span>
+          <span class="t-small c-muted-fg">+8.4% vs last month</span>
+        </div>
+      </div>
+
+      <!-- Chart Section -->
+      <section class="c-card-bg c-card-fg p-6 rounded-xl border c-border flex flex-col gap-6">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div>
+            <h2 class="t-h3">Monthly Unit Shipments</h2>
+            <p class="t-small c-muted-fg">Volume distribution across Snake Plants, ZZ Plants, and Pothos varieties.</p>
+          </div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="c-primary-bg c-primary-fg px-2.5 py-1 rounded t-small">Snake Plants</span>
+            <span class="c-secondary-bg c-secondary-fg px-2.5 py-1 rounded t-small">ZZ Plants</span>
+            <span class="c-muted-bg c-muted-fg px-2.5 py-1 rounded t-small">Pothos</span>
+          </div>
+        </div>
+
+        <!-- Real Chart Built from Divs -->
+        <div class="h-48 flex items-end gap-3 pt-6 border-b c-border pb-2 px-2">
+          <div class="flex-1 flex flex-col h-full justify-end items-center gap-2">
+            <span class="t-small c-muted-fg">240</span>
+            <div class="w-full c-primary-bg rounded-t" style="height: 60%;"></div>
+            <span class="t-small">Jan</span>
+          </div>
+          <div class="flex-1 flex flex-col h-full justify-end items-center gap-2">
+            <span class="t-small c-muted-fg">310</span>
+            <div class="w-full c-primary-bg rounded-t" style="height: 75%;"></div>
+            <span class="t-small">Feb</span>
+          </div>
+          <div class="flex-1 flex flex-col h-full justify-end items-center gap-2">
+            <span class="t-small c-muted-fg">290</span>
+            <div class="w-full c-primary-bg rounded-t" style="height: 70%;"></div>
+            <span class="t-small">Mar</span>
+          </div>
+          <div class="flex-1 flex flex-col h-full justify-end items-center gap-2">
+            <span class="t-small c-muted-fg">380</span>
+            <div class="w-full c-primary-bg rounded-t" style="height: 90%;"></div>
+            <span class="t-small">Apr</span>
+          </div>
+          <div class="flex-1 flex flex-col h-full justify-end items-center gap-2">
+            <span class="t-small c-muted-fg">420</span>
+            <div class="w-full c-primary-bg rounded-t" style="height: 100%;"></div>
+            <span class="t-small">May</span>
+          </div>
+          <div class="flex-1 flex flex-col h-full justify-end items-center gap-2">
+            <span class="t-small c-muted-fg">390</span>
+            <div class="w-full c-primary-bg rounded-t" style="height: 92%;"></div>
+            <span class="t-small">Jun</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Recent Activity Table Section -->
+      <section class="c-card-bg c-card-fg rounded-xl border c-border overflow-hidden">
+        <div class="p-6 border-b c-border flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div>
+            <h2 class="t-h3">Recent Wholesale Orders</h2>
+            <p class="t-small c-muted-fg">Latest fulfillment status for regional partners and botanical shops.</p>
+          </div>
+          <div class="flex items-center gap-3">
+            <input type="text" placeholder="Search orders..." class="c-input-bg border c-border rounded-lg px-3 py-1.5 t-small c-fg" />
+          </div>
+        </div>
+
+        <div class="relative">
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="border-b c-border c-muted-bg t-label">
+                  <th class="px-4 py-3">Partner Name</th>
+                  <th class="px-4 py-3">Order Items</th>
+                  <th class="px-4 py-3">Date</th>
+                  <th class="px-4 py-3">Amount</th>
+                  <th class="px-4 py-3">Status</th>
+                </tr>
+              </thead>
+              <tbody class="t-small">
+                <tr class="border-b c-border">
+                  <td class="px-4 py-3 font-semibold">Northwind Traders</td>
+                  <td class="px-4 py-3 c-muted-fg">45x Snake Plants (8-inch terracotta)</td>
+                  <td class="px-4 py-3 c-muted-fg">June 14, 2024</td>
+                  <td class="px-4 py-3 font-semibold">$1,260.00</td>
+                  <td class="px-4 py-3">
+                    <span class="c-secondary-bg c-secondary-fg px-2.5 py-1 rounded-full t-small font-semibold">Paid</span>
+                  </td>
+                </tr>
+                <tr class="border-b c-border">
+                  <td class="px-4 py-3 font-semibold">Bluebird Bakery</td>
+                  <td class="px-4 py-3 c-muted-fg">12x ZZ Plants (6-inch standard)</td>
+                  <td class="px-4 py-3 c-muted-fg">June 13, 2024</td>
+                  <td class="px-4 py-3 font-semibold">$384.00</td>
+                  <td class="px-4 py-3">
+                    <span class="c-secondary-bg c-secondary-fg px-2.5 py-1 rounded-full t-small font-semibold">Paid</span>
+                  </td>
+                </tr>
+                <tr class="border-b c-border">
+                  <td class="px-4 py-3 font-semibold">Harbor & Pine</td>
+                  <td class="px-4 py-3 c-muted-fg">30x Pothos Varieties (Trailing)</td>
+                  <td class="px-4 py-3 c-muted-fg">June 11, 2024</td>
+                  <td class="px-4 py-3 font-semibold">$720.00</td>
+                  <td class="px-4 py-3">
+                    <span class="c-muted-bg c-muted-fg px-2.5 py-1 rounded-full t-small font-semibold">Pending</span>
+                  </td>
+                </tr>
+                <tr class="border-b c-border">
+                  <td class="px-4 py-3 font-semibold">Verdant Workspace Co</td>
+                  <td class="px-4 py-3 c-muted-fg">60x Mixed Low-Light Assortment</td>
+                  <td class="px-4 py-3 c-muted-fg">June 9, 2024</td>
+                  <td class="px-4 py-3 font-semibold">$1,850.00</td>
+                  <td class="px-4 py-3">
+                    <span class="c-secondary-bg c-secondary-fg px-2.5 py-1 rounded-full t-small font-semibold">Paid</span>
+                  </td>
+                </tr>
+                <tr>
+                  <td class="px-4 py-3 font-semibold">Alpine Hearth Studio</td>
+                  <td class="px-4 py-3 c-muted-fg">15x Snake Plants</td>
+                  <td class="px-4 py-3 c-muted-fg">June 7, 2024</td>
+                  <td class="px-4 py-3 font-semibold">$420.00</td>
+                  <td class="px-4 py-3">
+                    <span class="c-destructive-bg c-destructive-fg px-2.5 py-1 rounded-full t-small font-semibold">Failed</span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="absolute inset-y-0 right-0 w-8 pointer-events-none bg-gradient-to-l from-[var(--c-card)] to-transparent md:hidden"></div>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- Footer -->
+    <footer class="c-card-bg border-t c-border px-6 py-8 mt-auto">
+      <div class="mx-auto max-w-7xl flex flex-col md:flex-row justify-between items-center gap-6">
+        <div class="flex items-center gap-3">
+          <div class="w-6 h-6 rounded-full c-primary-bg flex items-center justify-center c-primary-fg font-bold text-xs">T</div>
+          <span class="t-label">Terra Bloom</span>
+        </div>
+        <div class="flex gap-6 t-small c-muted-fg">
+          <a href="#" class="hover:!text-[var(--c-foreground)]">Overview</a>
+          <a href="#" class="hover:!text-[var(--c-foreground)]">Inventory</a>
+          <a href="#" class="hover:!text-[var(--c-foreground)]">Contact</a>
+        </div>
+        <p class="t-small c-muted-fg">hello@terrabloom.co</p>
+      </div>
+    </footer>
+  </div>
+</div>
