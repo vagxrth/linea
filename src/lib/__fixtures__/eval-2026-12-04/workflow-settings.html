@@ -1,0 +1,206 @@
+<div data-generated-ui class="c-bg c-fg min-h-screen">
+  <style>
+    [data-generated-ui] {
+      font-family: 'Lato', ui-sans-serif, system-ui, sans-serif;
+      --c-background: #EADED3;
+      --c-foreground: #343036;
+      --c-card: #E3D6C9;
+      --c-card-foreground: #343036;
+      --c-popover: #E3D6C9;
+      --c-popover-foreground: #343036;
+      --c-primary: #C58066;
+      --c-primary-foreground: #2D292F;
+      --c-secondary: #5F9873;
+      --c-secondary-foreground: #252525;
+      --c-muted: #E0D4C8;
+      --c-muted-foreground: #615C5E;
+      --c-accent: #E4B77C;
+      --c-accent-foreground: #343036;
+      --c-border: #CDBFB2;
+      --c-input: #E3D6C9;
+      --c-ring: #C58066;
+      --c-destructive: #B3261E;
+      --c-destructive-foreground: #FFFFFF;
+    }
+    .c-bg { background-color: var(--c-background); }
+    .c-fg { color: var(--c-foreground); }
+    .c-card-bg { background-color: var(--c-card); }
+    .c-card-fg { color: var(--c-card-foreground); }
+    .c-popover-bg { background-color: var(--c-popover); }
+    .c-popover-fg { color: var(--c-popover-foreground); }
+    .c-primary-bg { background-color: var(--c-primary); }
+    .c-primary-fg { color: var(--c-primary-foreground); }
+    .c-secondary-bg { background-color: var(--c-secondary); }
+    .c-secondary-fg { color: var(--c-secondary-foreground); }
+    .c-muted-bg { background-color: var(--c-muted); }
+    .c-muted-fg { color: var(--c-muted-foreground); }
+    .c-accent-bg { background-color: var(--c-accent); }
+    .c-accent-fg { color: var(--c-accent-foreground); }
+    .c-border { border-color: var(--c-border); }
+    .c-input-bg { background-color: var(--c-input); }
+    .c-ring { outline-color: var(--c-ring); --tw-ring-color: var(--c-ring); }
+    .c-destructive-bg { background-color: var(--c-destructive); }
+    .c-destructive-fg { color: var(--c-destructive-foreground); }
+
+    .t-h1 { font-family: 'Lato', ui-sans-serif, system-ui, sans-serif; font-size: 3rem; font-weight: 700; line-height: 1.15; letter-spacing: -0.02em; }
+    .t-h2 { font-family: 'Lato', ui-sans-serif, system-ui, sans-serif; font-size: 2.25rem; font-weight: 700; line-height: 1.2; letter-spacing: -0.01em; }
+    .t-h3 { font-family: 'Lato', ui-sans-serif, system-ui, sans-serif; font-size: 1.5rem; font-weight: 600; line-height: 1.3; letter-spacing: normal; }
+    .t-body { font-family: 'Lato', ui-sans-serif, system-ui, sans-serif; font-size: 1.0625rem; font-weight: 400; line-height: 1.6; letter-spacing: normal; }
+    .t-small { font-family: 'Lato', ui-sans-serif, system-ui, sans-serif; font-size: 0.875rem; font-weight: 400; line-height: 1.5; letter-spacing: normal; }
+    .t-button { font-family: 'Lato', ui-sans-serif, system-ui, sans-serif; font-size: 1rem; font-weight: 600; line-height: 1.2; letter-spacing: 0.01em; }
+    .t-label { font-family: 'Lato', ui-sans-serif, system-ui, sans-serif; font-size: 0.875rem; font-weight: 500; line-height: 1.4; letter-spacing: normal; }
+
+    @media (max-width: 640px) {
+      .t-h1 { font-size: 2.25rem; }
+      .t-h2 { font-size: 1.75rem; }
+    }
+  </style>
+
+  <!-- Navbar -->
+  <nav data-node="nav01" class="mx-auto max-w-7xl px-4 md:px-6 py-4 flex items-center justify-between border-b c-border">
+    <div data-node="logo01" class="flex items-center gap-2">
+      <span class="inline-block w-8 h-8 rounded-full c-secondary-bg flex items-center justify-center text-sm font-bold">🌿</span>
+      <span class="t-button font-bold tracking-wide">TerraRoot</span>
+    </div>
+    <div class="hidden md:flex items-center gap-8">
+      <a href="#" class="t-small c-fg hover:!text-[var(--c-primary)] transition-colors">Plants</a>
+      <a href="#" class="t-small c-fg hover:!text-[var(--c-primary)] transition-colors">Care Guide</a>
+      <a href="#" class="t-small c-fg hover:!text-[var(--c-primary)] transition-colors">Settings</a>
+    </div>
+    <div>
+      <a href="#" class="t-button c-primary-bg c-primary-fg px-4 py-2 rounded-lg inline-block h-10 flex items-center">Back to shop</a>
+    </div>
+  </nav>
+
+  <main class="mx-auto max-w-7xl px-4 md:px-6 py-8 md:py-12">
+    <div class="mb-8">
+      <h1 class="t-h2 mb-2">Account settings</h1>
+      <p class="t-body c-muted-fg">Manage your profile details, notification schedules and plant subscription plan.</p>
+    </div>
+
+    <form class="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+      <!-- Main Form Column (Profile & Notifications) -->
+      <div class="lg:col-span-2 flex flex-col gap-6">
+        
+        <!-- Profile Section -->
+        <section class="c-card-bg p-6 md:p-8 rounded-xl border c-border flex flex-col gap-4">
+          <div>
+            <h2 class="t-h3 mb-1">Profile</h2>
+            <p class="t-small c-muted-fg">Update your contact information and shipping address.</p>
+          </div>
+          
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+            <div class="flex flex-col gap-1.5">
+              <label for="company-name" class="t-label">Organization or name</label>
+              <input type="text" id="company-name" value="Northwind Botanical" class="c-input-bg border c-border rounded-lg px-3 py-2 t-body c-fg h-10 focus:outline-none focus:ring-2 c-ring">
+            </div>
+            <div class="flex flex-col gap-1.5">
+              <label for="email" class="t-label">Email address</label>
+              <input type="email" id="email" value="office@northwindbotanical.co" class="c-input-bg border c-border rounded-lg px-3 py-2 t-body c-fg h-10 focus:outline-none focus:ring-2 c-ring">
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-1.5">
+            <label for="address" class="t-label">Default shipping address</label>
+            <input type="text" id="address" value="452 Hawthorne Road, Suite 2B" class="c-input-bg border c-border rounded-lg px-3 py-2 t-body c-fg h-10 focus:outline-none focus:ring-2 c-ring">
+          </div>
+        </section>
+
+        <!-- Notifications Section -->
+        <section class="c-card-bg p-6 md:p-8 rounded-xl border c-border flex flex-col gap-4">
+          <div>
+            <h2 class="t-h3 mb-1">Notifications</h2>
+            <p class="t-small c-muted-fg">Choose how you want to receive care guides and dispatch alerts.</p>
+          </div>
+
+          <div class="flex flex-col gap-4 pt-2">
+            <div class="flex items-center justify-between py-2 border-b c-border">
+              <div>
+                <span class="t-label block">Care reminder emails</span>
+                <span class="t-small c-muted-fg">Weekly watering and seasonal pruning notes</span>
+              </div>
+              <label class="relative inline-flex items-center cursor-pointer">
+                <input type="checkbox" checked class="sr-only peer">
+                <div class="w-11 h-6 c-muted-bg peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:!bg-[var(--c-primary)]"></div>
+              </label>
+            </div>
+
+            <div class="flex items-center justify-between py-2 border-b c-border">
+              <div>
+                <span class="t-label block">Dispatch tracking</span>
+                <span class="t-small c-muted-fg">SMS alerts when your plant box leaves the greenhouse</span>
+              </div>
+              <label class="relative inline-flex items-center cursor-pointer">
+                <input type="checkbox" class="sr-only peer">
+                <div class="w-11 h-6 c-muted-bg peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:!bg-[var(--c-primary)]"></div>
+              </label>
+            </div>
+
+            <div class="flex items-center justify-between py-2">
+              <div>
+                <span class="t-label block">Low-light inventory updates</span>
+                <span class="t-small c-muted-fg">Notify when new varieties arrive in stock</span>
+              </div>
+              <label class="relative inline-flex items-center cursor-pointer">
+                <input type="checkbox" checked class="sr-only peer">
+                <div class="w-11 h-6 c-muted-bg peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:!bg-[var(--c-primary)]"></div>
+              </label>
+            </div>
+          </div>
+        </section>
+
+        <!-- Save Action Bar -->
+        <div class="flex items-center justify-end gap-4 pt-2">
+          <button type="button" class="t-button px-6 py-2.5 rounded-lg border c-border c-fg hover:!bg-[var(--c-muted)]">Cancel</button>
+          <button type="submit" class="t-button c-primary-bg c-primary-fg px-6 py-2.5 rounded-lg h-10">Save changes</button>
+        </div>
+
+      </div>
+
+      <!-- Sidebar Column (Plan Summary Card) -->
+      <div class="lg:col-span-1">
+        <aside class="c-card-bg p-6 md:p-8 rounded-xl border c-border flex flex-col gap-6 sticky top-6">
+          <div>
+            <span class="t-small c-secondary-bg c-secondary-fg px-2.5 py-1 rounded-full inline-block mb-3">Active plan</span>
+            <h3 class="t-h3 mb-1">Office Foliage Tier</h3>
+            <p class="t-small c-muted-fg">Billed monthly for recurring deliveries.</p>
+          </div>
+
+          <div class="t-h2">$48 <span class="t-small c-muted-fg font-normal">/ month</span></div>
+
+          <ul class="flex flex-col gap-3 t-small border-y c-border py-4">
+            <li class="flex items-center gap-2">
+              <span class="c-secondary-fg font-bold">✓</span> Up to 4 potted plants per cycle
+            </li>
+            <li class="flex items-center gap-2">
+              <span class="c-secondary-fg font-bold">✓</span> Custom ceramic containers included
+            </li>
+            <li class="flex items-center gap-2">
+              <span class="c-secondary-fg font-bold">✓</span> 30-day healthy arrival guarantee
+            </li>
+          </ul>
+
+          <div class="flex flex-col gap-3">
+            <a href="#" class="t-button c-primary-bg c-primary-fg px-4 py-2.5 rounded-lg text-center block h-10 flex items-center justify-center">Upgrade plan</a>
+            <a href="#" class="t-small text-center c-muted-fg hover:underline">Cancel subscription</a>
+          </div>
+        </aside>
+      </div>
+    </form>
+  </main>
+
+  <!-- Footer -->
+  <footer class="border-t c-border py-12 px-4 md:px-6 mt-16">
+    <div class="mx-auto max-w-7xl flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
+      <div>
+        <span class="t-button font-bold block mb-2">TerraRoot</span>
+        <p class="t-small c-muted-fg">Grown for indoor spaces without direct sun.</p>
+      </div>
+      <div class="flex gap-8 t-small">
+        <a href="#" class="c-fg hover:!text-[var(--c-primary)]">Contact</a>
+        <a href="#" class="c-fg hover:!text-[var(--c-primary)]">Care guides</a>
+        <a href="#" class="c-fg hover:!text-[var(--c-primary)]">Shipping policy</a>
+      </div>
+    </div>
+  </footer>
+</div>

@@ -5,7 +5,7 @@ import { buildDesignContract } from "./design-contract"
 import { BANNED_PATTERNS, errorCount, touchedBy, issueSummary, REPAIR_LIST_LIMIT, repairProblems, validate, type Issue, type ValidationContext } from "./design-validator"
 import { keepsContent, validationContextFor } from "./design-generation"
 import { buildImageManifest } from "./image-manifest"
-import { DASHBOARD_INITIAL, DASHBOARD_REFINE, DASHBOARD_REPAIRED, LANDING_INITIAL, LANDING_REFINE, RUN2_DASHBOARD_INITIAL, RUN2_DASHBOARD_REFINE, RUN2_LANDING_INITIAL, RUN2_SETTINGS_INITIAL, RUN3_DASHBOARD_INITIAL, RUN3_LANDING_INITIAL, RUN3_SETTINGS_INITIAL, RUN3_WORKFLOW_SETTINGS, RUN4_LANDING_INITIAL, RUN4_SETTINGS_INITIAL, RUN4_WORKFLOW_SETTINGS, SETTINGS_INITIAL } from "./design-validator.fixtures"
+import { DASHBOARD_INITIAL, DASHBOARD_REFINE, DASHBOARD_REPAIRED, LANDING_INITIAL, LANDING_REFINE, RUN2_DASHBOARD_INITIAL, RUN2_DASHBOARD_REFINE, RUN2_LANDING_INITIAL, RUN2_SETTINGS_INITIAL, RUN3_DASHBOARD_INITIAL, RUN3_LANDING_INITIAL, RUN3_SETTINGS_INITIAL, RUN3_WORKFLOW_SETTINGS, RUN4_LANDING_INITIAL, RUN4_SETTINGS_INITIAL, RUN4_WORKFLOW_SETTINGS, RUN5_LANDING_INITIAL, SETTINGS_INITIAL, evalRequestFor } from "./design-validator.fixtures"
 
 const [landingFixture, dashboardFixture, settingsFixture] = EVAL_FIXTURES
 const [landing, dashboard, settings] = EVAL_FIXTURES.map((fixture) => buildDesignContract(fixture.guide))
@@ -563,6 +563,18 @@ describe("proof that the page made up", () => {
         expect(issue).toMatchObject({ severity: "warning", count: 3 })
         expect(issue.message).toMatch(/^The proof band has figures the request never gave: "14", "2", "30"/)
         expect(proof(landingPage(band), "14 varieties, dispatched in 2 days, a 30-day guarantee")).toEqual([])
+    })
+
+    it("warns about run 5's own band, on the real page (eval-2026-12-04/landing-initial.html), with the request it was made from", () => {
+        const context = validationContextFor(evalRequestFor("eval-2026-12-04/landing-initial.html"))
+        expect(context).toMatchObject({ mode: "initial", pageKind: "landing" })
+        const runFiveProof = (suppliedText: string) => ofKind(validate(RUN5_LANDING_INITIAL, landing, { ...context, suppliedText }), "proof")
+        const [issue, ...others] = runFiveProof(context.suppliedText ?? "")
+        expect(others).toEqual([])
+        expect(issue).toMatchObject({ severity: "warning", count: 3 })
+        expect(issue.message).toMatch(/^The proof band has figures the request never gave: "14", "2", "30"/)
+        // The same band passes once the request gives its numbers
+        expect(runFiveProof(`${context.suppliedText}\n14 varieties, dispatched in 2 days, a 30-day guarantee`)).toEqual([])
     })
 
     it("judges pricing by the band's own words or its section's title, not a word elsewhere in the section", () => {
