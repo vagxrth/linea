@@ -3,7 +3,7 @@ import type { StyleGuide } from "@/redux/api/style-guide"
 import { BANNED_COPY_WORDS, COPY_POLICY, COPY_REMINDER, designSystemPrompt, GENERATION_MODES, PAGE_KINDS, PAGE_RECIPES } from "@/prompts"
 import { EVAL_FIXTURES } from "../../scripts/eval-fixtures"
 import { buildDesignContract } from "./design-contract"
-import { DESIGN_MAX_OUTPUT_TOKENS, DESIGN_PROVIDER_OPTIONS, DESIGN_RETRY_DELAYS, DESIGN_RETRY_THINKING_BUDGETS, designProviderOptions, DESIGN_TEMPERATURE, DESIGN_THINKING_BUDGET, designPrompt, designRequestText, pageKindFor, WORKFLOW_PAGE_TYPES } from "./design-request"
+import { DESIGN_ATTEMPT_TIMEOUT_MS, DESIGN_MAX_ATTEMPTS, DESIGN_MAX_OUTPUT_TOKENS, DESIGN_PROVIDER_OPTIONS, DESIGN_RETRY_DELAYS, DESIGN_RETRY_THINKING_BUDGETS, designProviderOptions, DESIGN_TEMPERATURE, DESIGN_THINKING_BUDGET, designPrompt, designRequestText, pageKindFor, WORKFLOW_PAGE_TYPES } from "./design-request"
 import { buildImageManifest } from "./image-manifest"
 import { OUTLINE_VERSION, truncateOutline, type FrameOutline } from "./wireframe-outline"
 
@@ -203,9 +203,12 @@ describe("the request text", () => {
         // Thinking counts against the output limit, so it's capped well under it
         expect(DESIGN_THINKING_BUDGET).toBe(4_096)
         expect(DESIGN_PROVIDER_OPTIONS).toEqual({ google: { thinkingConfig: { thinkingBudget: 4_096 } } })
-        // Retries think less: 4,096, then 1,024, then none, after 500ms and 1,500ms
+        // Retries think less: 4,096, then 1,024, then none, after 500ms and 1,500ms; a repair's retry takes
+        // the next wait, up to 5s. Three calls at most for the design, each with 75s before it's aborted.
         expect(DESIGN_RETRY_THINKING_BUDGETS).toEqual([4_096, 1_024, 0])
-        expect(DESIGN_RETRY_DELAYS).toEqual([500, 1_500])
+        expect(DESIGN_RETRY_DELAYS).toEqual([500, 1_500, 5_000])
+        expect(DESIGN_MAX_ATTEMPTS).toBe(3)
+        expect(DESIGN_ATTEMPT_TIMEOUT_MS).toBe(75_000)
         expect(designProviderOptions(0)).toEqual({ google: { thinkingConfig: { thinkingBudget: 0 } } })
     })
 })
@@ -273,7 +276,7 @@ describe("page recipes", () => {
         expect(text).toContain(`Page recipe (dashboard):\n${PAGE_RECIPES.dashboard}`)
         expect(PAGE_RECIPES.dashboard).toContain("never a person's name or \"Customer 1\"")
         expect(PAGE_RECIPES.settings).toContain("max-w-3xl")
-        expect(PAGE_RECIPES.landing).toContain("Never a made-up rating, customer count, figure or quote")
+        expect(PAGE_RECIPES.landing).toContain("Never a made-up rating, customer count, figure, price or quote")
         expect(PAGE_KINDS.every((kind) => PAGE_RECIPES[kind].split("\n").every((line) => line.startsWith("- ")))).toBe(true)
         expect(designRequestText({ mode: "refine", contract, manifest, message: "x", currentHtml: "<div></div>", outline: null, hasWireframe: false })).not.toContain("Page recipe")
         expect(designSystemPrompt("initial")).toContain("It shapes how each drawn box is filled, never drops one, and may add the sections it names below the drawn region.")
@@ -328,7 +331,15 @@ describe("the rules run 3 asked for", () => {
     })
 
     it("have the landing page add proof, an offer, a closing call to action and a footer when the wireframe lacks them", () => {
-        expect(PAGE_RECIPES.landing).toContain("one concrete proof band (figures only if the brief or the wireframe gives them; with none, qualitative proof: a short testimonial slot in neutral text, \"Customer quote\"; a row of customer or partner names; or three checklist claims with no numerals), never a vague \"trusted by\" line, an offer or pricing section (what's sold and from what price), a closing call to action that repeats the main button, and a footer")
+        expect(PAGE_RECIPES.landing).toContain("one concrete proof band (figures only if the brief or the wireframe gives them; with none, qualitative proof: a short testimonial slot in neutral text, \"Customer quote\"; a row of customer or partner names; or three checklist claims with no numerals), never a vague \"trusted by\" line, an offer section (what's sold and what each includes, with a price only when the brief or the wireframe gives one, otherwise a \"Contact us\" or \"See plans\" button), a closing call to action that repeats the main button, and a footer")
+    })
+
+    it("show prices only when the brief gives them, and size a chart's bars from their printed values (P4g)", () => {
+        expect(COPY_POLICY).toContain('A price shows only when the brief or the wireframe gives it: otherwise an offer or a plan names what\'s sold and what it includes, with a "Contact us" or "See plans" button in place of a figure.')
+        expect(designRequestText({ mode: "initial", contract, manifest, outline: null })).toContain("no prices the brief doesn't give")
+        expect(PAGE_RECIPES.settings).toContain("The plan card shows the current plan's name (a price only when the brief gives one)")
+        expect(designSystemPrompt("initial")).toContain("each bar's height a percentage of the largest, worked out from its printed value: value ÷ largest value × 100, so 65 beside a largest of 130 is height: 50%")
+        expect(PAGE_RECIPES.dashboard).toContain("each bar's height its value ÷ the largest value × 100%, so the bars compare as their numbers do")
     })
 
     it("have settings group controls into section cards, fill an empty half with a summary card, and draw toggles as switches", () => {

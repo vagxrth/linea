@@ -26,8 +26,15 @@ export const DESIGN_PROVIDER_OPTIONS = {
 // page that ran out on the first try gets more of the output for itself (eval run 4's dashboard
 // stopped early twice at 4,096). 0 turns thinking off.
 export const DESIGN_RETRY_THINKING_BUDGETS = [DESIGN_THINKING_BUDGET, 1_024, 0] as const
-// The wait before each retry, ms
-export const DESIGN_RETRY_DELAYS = [500, 1_500] as const
+// The most calls one design gets before it fails: the first and two retries
+export const DESIGN_MAX_ATTEMPTS = 3
+// The waits before retries, ms, one schedule for everything a design retries: its own two retries take
+// the first two, and the repair call's one retry the next left, so the repair of a design that already
+// needed both waits 5s for a provider that keeps failing
+export const DESIGN_RETRY_DELAYS = [500, 1_500, 5_000] as const
+// How long one call may run before it's aborted and tried again, ms. The evals' designs took 13-33s
+// each, repairs included, so a call still running at 75s has stalled: eval run 6b sat on one for 625s.
+export const DESIGN_ATTEMPT_TIMEOUT_MS = 75_000
 
 export const designProviderOptions = (thinkingBudget: number = DESIGN_THINKING_BUDGET) => ({
     google: { thinkingConfig: { thinkingBudget } } satisfies GoogleGenerativeAIProviderOptions,

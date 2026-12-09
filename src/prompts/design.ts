@@ -20,7 +20,7 @@ export const BANNED_COPY_WORDS = [
 export const COPY_POLICY = `## Copy (the same in every mode)
 1. Supplied copy wins. Words the user wrote on the wireframe (outline items marked copy), words they quote in their request, and, when refining, the current design's text appear exactly as written unless the request changes them.
 2. A clearly fictional brand is fine. When the page needs a name and none is supplied, make up a short one that fits the subject. Never "BrandCo", "Acme", "Company Name", "Your Brand" or "Logo".
-3. Never invent statistics, ratings, reviews, testimonials, endorsements, press mentions, customer logos or people's names. A box meant for one of these keeps its shape, with neutral text that reads as a slot to fill ("Customer quote", "Name, role"). App screens that need figures to make sense (dashboard tiles, charts, tables) show modest sample values about the user's own activity, never claims about the business. Where a person's name would go, use a made-up company name (Northwind Traders, Bluebird Bakery), a role or initials, never "Customer 1"-style numbering.
+3. Never invent statistics, ratings, reviews, testimonials, endorsements, press mentions, customer logos or people's names. A box meant for one of these keeps its shape, with neutral text that reads as a slot to fill ("Customer quote", "Name, role"). App screens that need figures to make sense (dashboard tiles, charts, tables) show modest sample values about the user's own activity, never claims about the business. A price shows only when the brief or the wireframe gives it: otherwise an offer or a plan names what's sold and what it includes, with a "Contact us" or "See plans" button in place of a figure. Where a person's name would go, use a made-up company name (Northwind Traders, Bluebird Bakery), a role or initials, never "Customer 1"-style numbering.
 4. Plain and specific. Say what the thing is, who it's for and one concrete detail. Headings are short and concrete; body text is one or two sentences; buttons name the action ("Save changes", "Shop low-light plants"), not "Learn more" everywhere.
 5. None of these words: ${BANNED_COPY_WORDS.join(", ")}. No exclamation marks. No "Lorem ipsum", "Jane Doe" or "John Doe", no address at example.com (or .org, .net), and no "Your Name", "Your Email" or "Company Name"-style values: form fields show realistic sample values, such as an address at the brand's own domain (hello@terrabloom.co) and a business or team name where a name goes.
 
@@ -31,7 +31,7 @@ Good copy, for a plant shop:
 Not: "Discover our curated collection and transform your space!"`
 
 export const COPY_REMINDER =
-    `Copy, as the copy policy says: supplied copy wins; a made-up brand is fine; no invented statistics, ratings, testimonials, endorsements or people's names; none of these words: ${BANNED_COPY_WORDS.join(", ")}; no exclamation marks.`
+    `Copy, as the copy policy says: supplied copy wins; a made-up brand is fine; no invented statistics, ratings, testimonials, endorsements or people's names; no prices the brief doesn't give; none of these words: ${BANNED_COPY_WORDS.join(", ")}; no exclamation marks.`
 
 const ROLE: Record<GenerationMode, string> = {
     initial: "You are a design engineer who turns a hand-drawn wireframe into one complete, responsive HTML page, styled by the project's design contract.",
@@ -90,7 +90,7 @@ The request includes an image manifest: the images a design may show, by id (img
 - Every major component has a descriptive kebab-case id (main-nav, hero-section, product-card-1).
 - No animate-pulse skeletons or loading states.
 - Status labels and pills (Paid, Pending, Failed) take a matching contract pair: c-primary-bg with c-primary-fg, c-secondary-bg with c-secondary-fg or c-muted-bg with c-muted-fg, c-destructive-bg with c-destructive-fg. Never white or light text on a light surface, and no colors from outside the contract.
-- A chart is drawn, never a placeholder box: simple bars built from divs, each bar's height a percentage of the largest, in c-primary-bg, with the labels and values in text beside them. A percentage height only works inside a box with a set height: the row of bars has a fixed height (h-48), and every bar's wrapper column is h-full with justify-end (flex flex-col h-full justify-end). Otherwise give the bars fixed px heights.
+- A chart is drawn, never a placeholder box: simple bars built from divs, each bar's height a percentage of the largest, worked out from its printed value: value ÷ largest value × 100, so 65 beside a largest of 130 is height: 50% (a horizontal bar's width the same way), in c-primary-bg, with the labels and values in text beside them. A percentage height only works inside a box with a set height: the row of bars has a fixed height (h-48), and every bar's wrapper column is h-full with justify-end (flex flex-col h-full justify-end). Otherwise give the bars fixed px heights in the same proportion.
 - Settings and long forms group their fields into labelled sections (Profile, Notifications, Security…), each with a heading and a one-line description of what it controls, then its fields.`
 
 // What the initial mode says about the wireframe, by whether its picture is attached (the eval sends
@@ -141,7 +141,8 @@ The request includes the main page's complete HTML and the kind of page to write
     repair: () => `## Mode: repair a page the check flagged
 The request includes a page's complete HTML and the problems an automatic check found in it, one per line.
 - Fix every listed problem where it is, with the smallest change that fixes it. Everything else stays exactly as it is: the text, the order of elements, ids, data-node and data-slot attributes, classes and image ids.
-- Text that's hard to read gets the matching .c-* pair for its surface. A color from outside the contract becomes the contract's nearest one, through its .c-* class.
+- Text that's hard to read gets the matching .c-* pair for its surface. A color from outside the contract becomes the contract color the problem names, written as the problem writes it: its .c-* class on a plain class (c-border in place of border-gray-200), the contract's variable where the class has a variant (after:border-[var(--c-border)] in place of after:border-gray-300), since no variant reaches a .c-* class.
+- A switch track that barely shows when off takes the darker contract color the problem names in place of its own fill class, or the 1px border it names, and keeps its peer-checked: on state.
 - Banned words, made-up names and placeholder text are rewritten as the copy policy asks: plain words, and a made-up company name, a role or initials instead of a person's name. A placeholder box becomes the thing it stood for.
 - A duplicate table column comes out of the header and out of every row.
 - An image box without a fixed shape gets an aspect-[w/h] class and c-muted-bg.
@@ -170,7 +171,7 @@ export const designSystemPrompt = (mode: GenerationMode, { hasWireframe = true }
 - Color only through matching .c-* pairs; text styled only through .t-* classes.
 - Spacing fits each part's density.
 - Every <img> src is an image id or "placeholder", and so is every url(); every image box keeps its shape without the image.
-- No inline <svg> or <canvas>; charts are bars built from divs; status pills use matching .c-* pairs.
+- No inline <svg> or <canvas>; charts are bars built from divs, each sized from its printed value; status pills use matching .c-* pairs.
 - The copy follows the copy policy.
 ${CHECKS[mode]}`,
 ].join("\n\n")
@@ -185,13 +186,13 @@ export type PageKind = "landing" | "dashboard" | "settings" | "profile" | "gener
 export const PAGE_KINDS: PageKind[] = ["landing", "dashboard", "settings", "profile", "generic"]
 
 export const PAGE_RECIPES: Record<PageKind, string> = {
-    landing: `- The hero makes one specific claim (what it is, for whom) and backs it with proof that's a fact about the product: what ships, what it's made of, how it arrives, or a row of partner names. Never a made-up rating, customer count, figure or quote.
+    landing: `- The hero makes one specific claim (what it is, for whom) and backs it with proof that's a fact about the product: what ships, what it's made of, how it arrives, or a row of partner names. Never a made-up rating, customer count, figure, price or quote.
 - Numbers in proof come only from the brief or the wireframe. With none given, the proof has no numerals at all: no "10k+ customers", "98%", "4.9 stars" or "500 kinds".
 - At least one section breaks from a 3-up card grid where the wireframe leaves room: a split row (text beside an image), a row of three checklist claims, or a testimonial slot with neutral text ("Customer quote").
 - Feature copy names concrete things (plant names, materials, sizes, delivery days), one short sentence each.
-- Keep every wireframe box. Then, if the wireframe doesn't have them, add below the drawn region, in this order: one concrete proof band (figures only if the brief or the wireframe gives them; with none, qualitative proof: a short testimonial slot in neutral text, "Customer quote"; a row of customer or partner names; or three checklist claims with no numerals), never a vague "trusted by" line, an offer or pricing section (what's sold and from what price), a closing call to action that repeats the main button, and a footer with the brand, a few links and contact details.`,
+- Keep every wireframe box. Then, if the wireframe doesn't have them, add below the drawn region, in this order: one concrete proof band (figures only if the brief or the wireframe gives them; with none, qualitative proof: a short testimonial slot in neutral text, "Customer quote"; a row of customer or partner names; or three checklist claims with no numerals), never a vague "trusted by" line, an offer section (what's sold and what each includes, with a price only when the brief or the wireframe gives one, otherwise a "Contact us" or "See plans" button), a closing call to action that repeats the main button, and a footer with the brand, a few links and contact details.`,
     dashboard: `- KPI cards: a label, the figure, and a delta with its direction ("+12% vs last month", "↓ 3 from last week") in c-muted-fg.
-- A real chart: bars built from divs with the value above or beside each bar and labels on the axis (months, days), in a row with a fixed height.
+- A real chart: bars built from divs with the value above or beside each bar and labels on the axis (months, days), in a row with a fixed height, each bar's height its value ÷ the largest value × 100%, so the bars compare as their numbers do.
 - Table rows with varied, realistic sample data: customers are made-up company names (Northwind Traders, Bluebird Bakery, Harbor & Pine), never a person's name or "Customer 1"; amounts, dates and statuses differ row to row.
 - On small screens: a sidebar hidden there (hidden md:flex) comes with a compact top bar or a horizontal nav strip (md:hidden) carrying the same links.
 - Every table that can be wider than a 390px phone is built as: an outer div with relative, holding an inner div with overflow-x-auto that holds the table, and the right-edge fade as the inner div's sibling (an absolute inset-y-0 right-0 w-8 pointer-events-none strip, bg-gradient-to-l from-[var(--c-card)] to-transparent, md:hidden), never inside the scroller, so the fade stays pinned while the table scrolls and no column is clipped at 390px.
@@ -199,10 +200,10 @@ export const PAGE_RECIPES: Record<PageKind, string> = {
     settings: `- At least two titled section cards for the wireframe's controls (such as Profile for name and email, Notifications for the toggles), each with an h2 or h3 title and a one-line description of what it controls, then its fields; plus the Plan summary card, so the page reads as structured and fills the viewport. Sectioned cards, one per topic (Profile, Notifications, Plan), each with a title, a one-line description of what it controls, then its fields. The wireframe's controls are grouped into these cards by topic, never dumped as bare inputs in one box.
 - Inputs use the contract's surface and border (c-card-bg or c-input-bg with border c-border), not a flat grey block, each with a label tied to it.
 - One save action: a sticky bar at the bottom, or a save button at the end of each section.
-- The plan card shows the current plan, 2-3 things it includes, and the upgrade button.
+- The plan card shows the current plan's name (a price only when the brief gives one), 2-3 things it includes, and the upgrade button.
 - No empty half-screen: a single max-w-3xl column, or a 2-column grid whose columns have balanced heights. If the wireframe leaves half the width empty, fill it with a Plan or Account summary card as tall as the form beside it.
 - Toggles are styled switches, never bare browser checkboxes: a pill track with a sliding knob (role="switch" with aria-checked, or an sr-only peer checkbox whose track turns on with peer-checked:!bg-[var(--c-primary)], the ! included, never peer-checked:c-primary-bg). Checkboxes and radios that stay take accent-[contract primary] and a c-border outline.`,
-    profile: `- A header card: initials in a circle, the account's business or team name, its role and one fact (member since, plan).
+    profile: `- A header card: initials in a circle, the account's business or team name, its role and one fact (member since, plan name).
 - Detail rows as label and value pairs (email at the brand's domain, location, time zone), with an edit action.
 - Recent activity as a short list with dates, varied entries, no person's names.`,
     generic: `- The first heading says what the page is for. Related things sit together in titled sections; no filler sections.

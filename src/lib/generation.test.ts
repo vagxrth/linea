@@ -7,8 +7,8 @@ import { EVAL_FIXTURES } from "../../scripts/eval-fixtures"
 import { buildDesignContract } from "./design-contract"
 import { DESIGN_MAX_OUTPUT_TOKENS, designPrompt, type DesignRequest } from "./design-request"
 import { DESIGN_STREAM_HEADERS, finalDesign, readDesignStream, REPLACEMENT_MARK, RESTART_MARK } from "./design-stream"
-import { classifyProviderError, generateDesign, MAX_RETRY_AFTER, ProviderCallError } from "./design-generation"
-import { DASHBOARD_INITIAL, DASHBOARD_REPAIRED } from "./design-validator.fixtures"
+import { classifyProviderError, generateDesign, MAX_RETRY_AFTER, ProviderCallError, validationContextFor } from "./design-generation"
+import { DASHBOARD_INITIAL, DASHBOARD_REPAIRED, evalRequestFor, RUN5_WORKFLOW_PROFILE } from "./design-validator.fixtures"
 import { validate } from "./design-validator"
 import {
     designContractFor,
@@ -263,7 +263,41 @@ describe("the check, and its one repair", () => {
         // The repair still had errors, and that's the end of it: one design, one repair
         expect(streamText).toHaveBeenCalledTimes(2)
         expect(ConsumeCreditsQuery).toHaveBeenCalledTimes(1)
-        expect(checkLine()).toContain('"repair":"discarded","discarded":"no fewer errors"')
+        expect(checkLine()).toContain('"repair":"discarded","discarded":"not better"')
+    })
+
+    // The repaired dashboard with one leftover gray hairline: no error, one warning the repair is sent for
+    const grayLine = DASHBOARD_REPAIRED.replace('<tr data-node="row-1" class="border-b c-border">', '<tr data-node="row-1" class="border-b border-zinc-200">')
+    const grayLineSent = resolveDesignHtml(grayLine, manifest, colors)
+
+    it("repairs a design whose only problem is a warning the repair is sent for, a gray hairline, and keeps the repair that fixes it", async () => {
+        expect(grayLine).not.toBe(DASHBOARD_REPAIRED)
+        charged()
+        modelAnswers([inChunks(grayLine), "stop"], [inChunks(DASHBOARD_REPAIRED), "stop"])
+
+        const text = await (await streamDesign({ request: request(), cost: 1, design, attachments: [] })).text()
+
+        expect(text).toBe(`${grayLineSent}${REPLACEMENT_MARK}${passing}`)
+        expect(streamText).toHaveBeenCalledTimes(2)
+        expect(ConsumeCreditsQuery).toHaveBeenCalledTimes(1)
+        const repairText = ((vi.mocked(streamText).mock.calls[1][0].messages![0].content) as { text: string }[])[0].text
+        expect(repairText).toContain("- Color #E4E4E7 isn't in the design contract: border-zinc-200. Use the contract's colors instead: here --c-border (c-border in place of border-zinc-200), declared on [data-generated-ui].")
+        expect(checkLine()).toBe('[design-check] {"mode":"initial","errors":0,"warnings":1,"repairable":1,"kinds":{},"after":{"errors":0,"warnings":0,"kinds":{}},"repair":"kept"}')
+    })
+
+    it("keeps the first design over a repair that leaves the hairline, or fixes it and brings in an error", async () => {
+        charged()
+        modelAnswers([inChunks(grayLine), "stop"], [inChunks(grayLine), "stop"])
+        const same = await (await streamDesign({ request: request(), cost: 1, design, attachments: [] })).text()
+        expect(finalDesign(same)).toBe(grayLineSent)
+        expect(checkLine()).toContain('"repair":"discarded","discarded":"not better"')
+
+        vi.mocked(console.info).mockClear()
+        // Its hairline fixed, but a made-up name brought in
+        modelAnswers([inChunks(grayLine), "stop"], [inChunks(DASHBOARD_REPAIRED.replace("Wholesale account", "Bob Johnson")), "stop"])
+        const traded = await (await streamDesign({ request: request(), cost: 1, design, attachments: [] })).text()
+        expect(finalDesign(traded)).toBe(grayLineSent)
+        expect(checkLine()).toContain('"after":{"errors":1,"warnings":0,"kinds":{"name":1}},"repair":"discarded","discarded":"not better"')
     })
 
     it("keeps the first design when the repair stops before it's finished", async () => {
@@ -362,6 +396,37 @@ describe("the check, and its one repair", () => {
         await expect(response.text()).rejects.toThrow()
         expect(streamText).toHaveBeenCalledTimes(1)
         expect(checkLine()).toBeUndefined()
+    })
+})
+
+describe("run 5's profile page (eval-2026-12-04/workflow-profile.html), through the repair as it is", () => {
+    const design = evalRequestFor("eval-2026-12-04/workflow-profile.html")
+    const colors = { fill: design.contract.colors.muted, ink: design.contract.colors.mutedForeground }
+    const request = () => new Request("http://localhost/api/generate", { method: "POST", headers: DESIGN_STREAM_HEADERS })
+    const checkLine = () => vi.mocked(console.info).mock.calls.map(([line]) => String(line)).find((line) => line.startsWith("[design-check]"))
+    // Its two browser checkboxes, sized and colored with c-input-bg but left to the browser's own blue
+    const BARE = 'class="w-4 h-4 rounded c-input-bg c-ring"'
+    // What the repair prompt asks for: accent-[var(--c-primary)] added in place (the page declares
+    // --c-primary already), every id and data-node kept
+    const restyled = RUN5_WORKFLOW_PROFILE.replaceAll(BARE, 'class="accent-[var(--c-primary)] w-4 h-4 rounded c-input-bg c-ring"')
+
+    it("has its bare checkboxes restyled by one repair, which is kept, for one credit", async () => {
+        expect(RUN5_WORKFLOW_PROFILE.split(BARE)).toHaveLength(3)
+        vi.mocked(ConsumeCreditsQuery).mockResolvedValue({ ok: true, balance: 3 } as Awaited<ReturnType<typeof ConsumeCreditsQuery>>)
+        modelAnswers([inChunks(RUN5_WORKFLOW_PROFILE), "stop"], [inChunks(restyled), "stop"])
+
+        const text = await (await streamDesign({ request: request(), cost: 1, design, attachments: [] })).text()
+
+        // The repair was sent the control error alone, with the fix it names
+        expect(streamText).toHaveBeenCalledTimes(2)
+        const repairText = ((vi.mocked(streamText).mock.calls[1][0].messages![0].content) as { text: string }[])[0].text
+        expect(repairText).toContain("Fix only these, and change nothing else:\n- 2 unstyled browser checkboxes (in #notif-dispatch, #notif-care): the browser's own blue, off the palette. Restyle each one, keeping its id and data-node: at least accent-[var(--c-primary)]")
+        expect(repairText.match(/\n- /g)).toHaveLength(1)
+        // Kept: the client ends on the restyled page, which the check finds clean
+        expect(finalDesign(text)).toBe(resolveDesignHtml(restyled, design.manifest, colors))
+        expect(validateFor(finalDesign(text), design.contract, validationContextFor(design))).toEqual([])
+        expect(checkLine()).toBe('[design-check] {"mode":"workflow","errors":1,"warnings":0,"kinds":{"control":1},"after":{"errors":0,"warnings":0,"kinds":{}},"repair":"kept"}')
+        expect(ConsumeCreditsQuery).toHaveBeenCalledTimes(1)
     })
 })
 
@@ -561,6 +626,25 @@ describe("a call the model's provider fails", () => {
         modelAnswers([inChunks(DASHBOARD_REPAIRED), "stop"])
         await drain(generateDesign({ ...quick, retryDelays: undefined, retryJitter: () => 120 }))
         expect(waits).toEqual([620, 4000])
+        vi.mocked(globalThis.setTimeout).mockRestore()
+    })
+
+    it("gives the repair's retry the next wait, 5s, once the design took both of its own", async () => {
+        const waits: number[] = []
+        const real = globalThis.setTimeout
+        vi.spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, ms?: number) => {
+            if ((ms ?? 0) >= 500) waits.push(ms!)
+            return real(callback, 0)
+        }) as typeof setTimeout)
+        modelFails(providerError(503))
+        modelFails(providerError(503))
+        modelAnswers([inChunks(DASHBOARD_INITIAL), "stop"])
+        modelFails(providerError(503))
+        modelAnswers([inChunks(DASHBOARD_REPAIRED), "stop"])
+        const text = await drain(generateDesign({ ...quick, repair: true, retryDelays: undefined, retryJitter: () => 120 }))
+        expect(waits).toEqual([620, 1620, 5120])
+        expect(streamText).toHaveBeenCalledTimes(5)
+        expect(finalDesign(text)).toBe(repaired)
         vi.mocked(globalThis.setTimeout).mockRestore()
     })
 

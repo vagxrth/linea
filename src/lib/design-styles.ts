@@ -466,7 +466,9 @@ export const utility = (className: string, width: number, variable: (name: strin
         const resolved = tailwindColor(base.slice(prefix.length + 1), variable)
         if (resolved) {
             result.colors.push({ property, ...resolved })
-            if (property === "color" || property === "background-color") set(property, `rgba(${resolved.color.r}, ${resolved.color.g}, ${resolved.color.b}, ${resolved.color.a})`)
+            // The colors the checks read off an element: its text, its fill and its own border all round
+            // (a switch track's outline). divide- colors its children's borders, not its own.
+            if (property === "color" || property === "background-color" || (property === "border-color" && prefix === "border")) set(property, `rgba(${resolved.color.r}, ${resolved.color.g}, ${resolved.color.b}, ${resolved.color.a})`)
         }
         break
     }

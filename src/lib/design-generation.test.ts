@@ -3,7 +3,7 @@ import { livePlan, repairOutcome } from "../../scripts/eval-generation"
 import { validate, type Issue } from "./design-validator"
 import { buildDesignContract } from "./design-contract"
 import { keepsContent, MIN_REPAIR_LENGTH, validationContextFor, withCarriedProblems } from "./design-generation"
-import { DASHBOARD_INITIAL, DASHBOARD_REPAIRED, RUN3_LANDING_INITIAL } from "./design-validator.fixtures"
+import { DASHBOARD_INITIAL, DASHBOARD_REPAIRED, RUN3_LANDING_INITIAL, RUN4_SETTINGS_INITIAL } from "./design-validator.fixtures"
 import { EVAL_FIXTURES } from "../../scripts/eval-fixtures"
 import { buildImageManifest } from "./image-manifest"
 import { OUTLINE_VERSION, type FrameOutline } from "./wireframe-outline"
@@ -77,6 +77,15 @@ describe("withCarriedProblems", () => {
         expect(alsoFix?.map((line) => line.split(" ")[0])).toEqual(["Contrast", "Made-up"])
     })
 
+    it("adds the warnings the repair would be sent for there too: run 4's faint switches, when the request works on them", () => {
+        const settings = buildDesignContract(EVAL_FIXTURES[2].guide)
+        const onSettings = (message: string) => withCarriedProblems({ mode: "refine" as const, contract: settings, manifest, message, currentHtml: RUN4_SETTINGS_INITIAL, outline: null, hasWireframe: false }) as { alsoFix?: string[] }
+        const [track] = validate(RUN4_SETTINGS_INITIAL, settings, { mode: "initial" }).filter((issue) => issue.kind === "switch-track")
+        expect(onSettings(`Make the ${track.regions![0]} part clearer`).alsoFix?.some((line) => line.startsWith("2 switch tracks"))).toBe(true)
+        // Not the page's other warnings, and nothing for a request elsewhere
+        expect(onSettings("Change the page title").alsoFix?.some((line) => line.startsWith("2 switch tracks")) ?? false).toBe(false)
+    })
+
     it("adds nothing when the request touches no part with errors, and leaves other modes alone", () => {
         expect(refine("Change the font of the footer")).not.toHaveProperty("alsoFix")
         const initial = { mode: "initial" as const, contract, manifest, outline: null }
@@ -113,6 +122,10 @@ describe("the eval's outcomes", () => {
         expect(repairOutcome({ mode: "initial", before: [issue("error")], after: [issue("error")], repair: "discarded" }, true)).toMatchObject({ residual: false, outcome: "discarded", after: [issue("error")] })
         expect(repairOutcome({ mode: "initial", before: [issue("error")], after: null, repair: "not-sent" }, false).shown).toBe("not-made (cap)")
         expect(repairOutcome(null, true).outcome).toBe("not-needed")
+        // A repair sent for a warning it's sent for, kept with that warning still there, is residual too
+        const faint: Issue = { kind: "switch-track", severity: "warning", key: "switch-track|t", count: 2, message: "m", repairable: true }
+        expect(repairOutcome({ mode: "initial", before: [issue("error"), faint], after: [{ ...faint, count: 1 }], repair: "kept" }, true)).toMatchObject({ residual: true, outcome: "residual" })
+        expect(repairOutcome({ mode: "initial", before: [faint], after: [issue("warning")], repair: "kept" }, true)).toMatchObject({ residual: false, outcome: "kept" })
     })
 
     it("plans initial, workflow and refine designs within the cap", () => {

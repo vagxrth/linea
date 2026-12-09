@@ -1,16 +1,17 @@
 import { streamText, type LanguageModel, type UserContent } from "ai"
-import { DESIGN_MAX_OUTPUT_TOKENS, pageKindFor, DESIGN_RETRY_DELAYS, DESIGN_RETRY_THINKING_BUDGETS, DESIGN_TEMPERATURE, designPrompt, designProviderOptions, type DesignRequest } from "./design-request"
+import { DESIGN_ATTEMPT_TIMEOUT_MS, DESIGN_MAX_ATTEMPTS, DESIGN_MAX_OUTPUT_TOKENS, pageKindFor, DESIGN_RETRY_DELAYS, DESIGN_RETRY_THINKING_BUDGETS, DESIGN_TEMPERATURE, designPrompt, designProviderOptions, type DesignRequest } from "./design-request"
 import { REPLACEMENT_MARK, RESTART_MARK } from "./design-stream"
-import { errorCount, issueSummary, repairProblems, touchedBy, validate, type Issue, type ValidationContext } from "./design-validator"
+import { issueSummary, needsRepair, repairIsBetter, repairProblems, touchedBy, validate, type Issue, type ValidationContext } from "./design-validator"
 import { elementsOf, parseHtml } from "./html-tree"
 import { designHtmlForPrompt, resolveDesignImages } from "./image-manifest"
 import type { OutlineNode } from "./wireframe-outline"
 
 // How a design is generated, for every generate route and for scripts/eval-generation.ts: one model
 // call streamed out as it's written, then the check (src/lib/design-validator.ts) on the finished
-// design. When the check finds errors and the client can take a replacement, one repair call asks the
-// model to fix just those, and the repaired design replaces the first only if it has fewer errors.
-// Never more than one repair. Nothing here touches Convex: the routes charge for the design around it
+// design. When the check finds errors, or warnings it marks repairable, and the client can take a
+// replacement, one repair call asks the model to fix just those, and the repaired design replaces the
+// first only if it's better (repairIsBetter in src/lib/design-validator.ts). Never more than one
+// repair. Nothing here touches Convex: the routes charge for the design around it
 // (src/lib/generation.ts), once, however many calls it took.
 
 // Thrown when the model stopped before the design was finished
@@ -21,9 +22,10 @@ export class IncompleteDesignError extends Error {
     }
 }
 
-// Thrown when the model's provider failed the call: an HTTP error, a dropped connection, or a call that
-// produced nothing at all. `retryable` says whether trying again could help: a 503, 429 or other 5xx, a
-// network error or no output can; a 400 (an invalid argument) or a safety block can't.
+// Thrown when the model's provider failed the call: an HTTP error, a dropped connection, a call that ran
+// out of time (DESIGN_ATTEMPT_TIMEOUT_MS) or one that produced nothing at all. `retryable` says whether
+// trying again could help: a 503, 429 or other 5xx, a network error, a timeout or no output can; a 400
+// (an invalid argument) or a safety block can't.
 export class ProviderCallError extends Error {
     constructor(readonly reason: string, readonly retryable: boolean, readonly retryAfterMs?: number, options?: { cause?: unknown }) {
         super(`The model's provider failed the call (${reason})`, options)
@@ -87,15 +89,16 @@ export type DesignAttachment = Exclude<UserContent, string>[number]
 export type AttemptReport = { mode: DesignRequest["mode"]; attempt: number; retry?: boolean; finishReason: string; error?: string; usage?: unknown; ms: number }
 
 // What the check found, and what came of the repair: not checked (the check threw on the first
-// design), not needed (no errors), not sent (the client can't take a replacement), kept, discarded (it
-// wasn't better, or it dropped part of the page) or failed (it stopped, the user left, or checking it threw)
+// design), not needed (no errors and no repairable warnings), not sent (the client can't take a
+// replacement), kept, discarded (it wasn't better, or it dropped part of the page) or failed (it
+// stopped, the user left, or checking it threw)
 export type CheckReport = {
     mode: DesignRequest["mode"]
     before: Issue[]
     after: Issue[] | null
     repair: "not-checked" | "not-needed" | "not-sent" | "kept" | "discarded" | "failed"
     // Why a repair was discarded
-    discarded?: "no fewer errors" | "dropped content"
+    discarded?: "not better" | "dropped content"
 }
 
 export type GenerateDesignOptions = {
@@ -111,8 +114,11 @@ export type GenerateDesignOptions = {
     // was sent, is tried again in the same response (up to twice): the client reads a restart. A call
     // the provider failed before anything was sent is tried again either way.
     retry?: boolean
-    // The waits before each retry, ms (tests pass zeros)
+    // The waits before retries, ms (tests pass zeros): the design's retries take them in order, then the
+    // repair's retry the next one left; past the end, the last repeats
     retryDelays?: readonly number[]
+    // How long one call may run before it's aborted and counted as a failed call, ms (tests pass a few)
+    attemptTimeoutMs?: number
     // Added to a wait before retrying a provider error, ms, so failed calls don't all come back at once
     retryJitter?: () => number
     // Asked before each extra call (a retry or a repair): the eval says no once its cap is reached
@@ -173,6 +179,10 @@ const callModel = (options: GenerateDesignOptions, request: DesignRequest, attac
     const { system, text } = designPrompt(request)
     // The provider's error, when the SDK reports one
     let failure: unknown
+    // The call's own deadline, apart from the user's signal: a call that runs out of time is tried
+    // again, while one the user stopped isn't. AbortSignal.timeout, not a setTimeout, so nothing that
+    // speeds up a test's waits can fire it early.
+    const deadline = AbortSignal.timeout(options.attemptTimeoutMs ?? DESIGN_ATTEMPT_TIMEOUT_MS)
     const result = streamText({
         model: options.model,
         system,
@@ -180,7 +190,7 @@ const callModel = (options: GenerateDesignOptions, request: DesignRequest, attac
         temperature: DESIGN_TEMPERATURE,
         maxOutputTokens: DESIGN_MAX_OUTPUT_TOKENS,
         providerOptions: designProviderOptions(thinkingBudget),
-        abortSignal: options.abortSignal,
+        abortSignal: options.abortSignal ? AbortSignal.any([options.abortSignal, deadline]) : deadline,
         // The SDK reports a provider's error here and ends the stream; it's kept to tell whether it's
         // worth another try
         onError: (event) => {
@@ -198,19 +208,24 @@ const callModel = (options: GenerateDesignOptions, request: DesignRequest, attac
         console.info(`[design] ${JSON.stringify(line)}`)
         options.onAttempt?.(line)
     }
+    // What failed the call. Aborted, the SDK ends the stream quietly and reports no output, so a call
+    // that ran out of time is told apart here, as a failure worth another try like a dropped connection.
+    const classify = (error: unknown) =>
+        deadline.aborted && !options.abortSignal?.aborted ? new ProviderCallError('timeout', true, undefined, { cause: deadline.reason }) : classifyProviderError(error)
     const finished = (async () => {
         let finishReason: string
         try {
             finishReason = await result.finishReason
         } catch (error) {
-            // No output at all: the provider failed the call (a 503, a refused key) or sent nothing
-            const failed = classifyProviderError(failure ?? error)
+            // No output at all: the provider failed the call (a 503, a refused key), sent nothing, or ran
+            // out of time
+            const failed = classify(failure ?? error)
             report('no-output', undefined, failed.reason)
             throw failed
         }
         if (failure && finishReason !== 'stop') {
             // Failed partway through: an error event in the stream
-            const failed = classifyProviderError(failure)
+            const failed = classify(failure)
             report(finishReason, await result.totalUsage.catch(() => undefined), failed.reason)
             throw failed
         }
@@ -223,7 +238,7 @@ const callModel = (options: GenerateDesignOptions, request: DesignRequest, attac
     // An error thrown while reading the stream (a dropped body: undici's TypeError "terminated"), as a
     // provider failure that's logged and can be retried
     const fail = (error: unknown) => {
-        const failed = classifyProviderError(failure ?? error)
+        const failed = classify(failure ?? error)
         report('error', undefined, failed.reason)
         return failed
     }
@@ -269,14 +284,15 @@ const checked = (html: string, design: GenerateDesignOptions["design"], context:
     }
 }
 
-// A refine with the errors the current page already has in the part the request changes, for the model
-// to fix too: they'd count as errors in the refined page. A check that throws adds nothing.
+// A refine with the errors the current page already has in the part the request changes, and the
+// warnings the repair would be sent for there, for the model to fix too: the refined page's check would
+// send it to the repair for them. A check that throws adds nothing.
 export const withCarriedProblems = <T extends GenerateDesignOptions["design"]>(design: T): T => {
     if (design.mode !== "refine") return design
     try {
         // The same checks the refined page gets, near-duplicate columns included, with nothing to compare against
         const context = { ...validationContextFor(design), previousHtml: undefined }
-        const carried = validate(design.currentHtml, design.contract, context).filter((issue) => issue.severity === "error" && touchedBy(issue, design.message))
+        const carried = validate(design.currentHtml, design.contract, context).filter((issue) => (issue.severity === "error" || issue.repairable) && touchedBy(issue, design.message))
         return carried.length ? { ...design, alsoFix: repairProblems(carried) } : design
     } catch (error) {
         console.warn("[design-check] Checking the current page failed, so the refine goes without it:", error)
@@ -339,9 +355,18 @@ export async function* generateDesign(options: GenerateDesignOptions): AsyncGene
     let html = ''
     const delays = options.retryDelays ?? DESIGN_RETRY_DELAYS
     const jitter = options.retryJitter ?? (() => Math.round(Math.random() * 250))
+    // Every retry this design makes, the repair's included, waits the next step of one schedule
+    let waited = 0
+    const nextDelay = () => delays[Math.min(waited++, delays.length - 1)] ?? 0
+    // Before retrying a call the provider failed: jittered, so failed calls don't all come back at once,
+    // and at least as long as a 429's Retry-After
+    const providerDelay = (error: ProviderCallError) => {
+        const delay = nextDelay()
+        return Math.max(delay + (delay > 0 ? jitter() : 0), error.retryAfterMs ?? 0)
+    }
     // Two kinds of retry share the three attempts: a design that stopped early is tried with less
-    // thinking (4,096, then 1,024, then 0); a call the provider failed is tried as it was. A safety
-    // block (content-filter) or a 400 isn't tried again.
+    // thinking (4,096, then 1,024, then 0); a call the provider failed or that ran out of time is tried as
+    // it was. A safety block (content-filter) or a 400 isn't tried again.
     let thinking = 0
     for (let tries = 1; ; tries++) {
         sent = 0
@@ -354,8 +379,8 @@ export async function* generateDesign(options: GenerateDesignOptions): AsyncGene
             // A restart, so the client drops what it has, is needed only once some of this attempt went out
             // An early stop or a provider failure with nothing sent yet is tried again for any client
             const allowed = (stopped || failed) && (sent === 0 || options.retry)
-            if (!allowed || tries > delays.length || options.abortSignal?.aborted || options.canCall?.() === false) throw error
-            const delay = stopped ? delays[tries - 1] : Math.max(delays[tries - 1] + (delays[tries - 1] > 0 ? jitter() : 0), (error as ProviderCallError).retryAfterMs ?? 0)
+            if (!allowed || tries >= DESIGN_MAX_ATTEMPTS || options.abortSignal?.aborted || options.canCall?.() === false) throw error
+            const delay = stopped ? nextDelay() : providerDelay(error as ProviderCallError)
             if (stopped) {
                 thinking = Math.min(thinking + 1, DESIGN_RETRY_THINKING_BUDGETS.length - 1)
                 console.warn(`[design] The design stopped before it was finished (${(error as IncompleteDesignError).finishReason}); trying again with a thinking budget of ${DESIGN_RETRY_THINKING_BUDGETS[thinking]}`)
@@ -382,7 +407,7 @@ export async function* generateDesign(options: GenerateDesignOptions): AsyncGene
         console.info(`[design-check] ${JSON.stringify({ mode: design.mode, ...issueSummary(before), ...(after ? { after: issueSummary(after) } : {}), repair, ...(discarded ? { discarded } : {}) })}`)
         options.onCheck?.({ mode: design.mode, before, after, repair, ...(discarded ? { discarded } : {}) })
     }
-    if (errorCount(before) === 0) return report(null, 'not-needed')
+    if (!needsRepair(before)) return report(null, 'not-needed')
     if (!options.repair || options.canCall?.() === false) return report(null, 'not-sent')
 
     // The first design is whole: the client keeps it unless a better one follows
@@ -414,14 +439,14 @@ export async function* generateDesign(options: GenerateDesignOptions): AsyncGene
             repaired = await repairOnce()
         } catch (error) {
             if (!(error instanceof ProviderCallError) || !error.retryable || options.abortSignal?.aborted || options.canCall?.() === false) throw error
-            await wait(Math.max((delays[0] ?? 0) + ((delays[0] ?? 0) > 0 ? jitter() : 0), error.retryAfterMs ?? 0), options.abortSignal)
+            await wait(providerDelay(error), options.abortSignal)
             if (options.abortSignal?.aborted) throw error
             repaired = await repairOnce()
         }
         if (options.abortSignal?.aborted) return report(null, 'failed')
         const after = checked(repaired, design, context)
         if (!after) return report(null, 'failed')
-        if (errorCount(after) >= errorCount(before)) return report(after, 'discarded', 'no fewer errors')
+        if (!repairIsBetter(before, after)) return report(after, 'discarded', 'not better')
         if (!keepsContent(repaired, html)) return report(after, 'discarded', 'dropped content')
         report(after, 'kept')
         yield repaired
