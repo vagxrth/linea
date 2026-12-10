@@ -207,6 +207,32 @@ describe("a call that runs out of time (real SDK, fake fetch that honours its si
         expect(attempts[0]).toMatchObject({ attempt: 1, finishReason: "partial", error: "timeout", streamed: HALF.length })
     })
 
+    it("partway through: charged once, when the first words went out, and never again, however many calls follow", async () => {
+        vi.mocked(ConsumeCreditsQuery).mockResolvedValue({ ok: true, balance: 3 } as Awaited<ReturnType<typeof ConsumeCreditsQuery>>)
+        const request = () => new Request("http://localhost/api/generate", { method: "POST", headers: DESIGN_STREAM_HEADERS })
+        const respond = (answers: Answer[]) => {
+            const { fetch, model } = fakeGemini(answers)
+            const generation = chargedGeneration(request(), 1)
+            return { fetch, response: generation.respond(generateDesign({ model, design, attachments: [], abortSignal: generation.abortSignal, repair: false, retry: true, retryDelays: [0, 0], attemptTimeoutMs: 40 })) }
+        }
+        // A stall after the first chunk, then the page: the client restarts and keeps the second
+        const once = respond([{ stall: true, sent: HALF }, { page: true }])
+        const text = await (await once.response).text()
+        expect(text.split(RESTART_MARK)).toHaveLength(2)
+        expect(text.split(RESTART_MARK)[1]).toBe(PAGE)
+        expect(once.fetch).toHaveBeenCalledTimes(2)
+        expect(ConsumeCreditsQuery).toHaveBeenCalledTimes(1)
+
+        // Every attempt stalls partway: three calls, never a fourth, the response breaks off, and still
+        // the one credit taken when the first words went out
+        vi.mocked(ConsumeCreditsQuery).mockClear()
+        const always = respond([{ stall: true, sent: HALF }, { stall: true, sent: HALF }, { stall: true, sent: HALF }, { page: true }])
+        const read = await (await always.response).text().then(() => "finished", () => "broken off")
+        expect(read).toBe("broken off")
+        expect(always.fetch).toHaveBeenCalledTimes(3)
+        expect(ConsumeCreditsQuery).toHaveBeenCalledTimes(1)
+    })
+
     it("partway through, for a client that can't restart: a ProviderCallError, timeout", async () => {
         const { fetch, generator } = run([{ stall: true, sent: HALF }], false)
         const failed = await drain(generator).then(() => null, (error: unknown) => error)

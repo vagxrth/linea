@@ -1,6 +1,6 @@
 import { clearTimeout as stopTimer, setTimeout as startTimer } from "node:timers"
 import { streamText, type LanguageModel, type UserContent } from "ai"
-import { DESIGN_ATTEMPT_MAX_MS, DESIGN_ATTEMPT_TIMEOUT_MS, DESIGN_MAX_ATTEMPTS, DESIGN_MAX_OUTPUT_TOKENS, pageKindFor, DESIGN_RETRY_DELAYS, DESIGN_RETRY_THINKING_BUDGETS, DESIGN_TEMPERATURE, designPrompt, designProviderOptions, type DesignRequest } from "./design-request"
+import { DESIGN_ATTEMPT_MAX_MS, DESIGN_ATTEMPT_TIMEOUT_MS, DESIGN_MAX_ATTEMPTS, DESIGN_MAX_OUTPUT_TOKENS, pageKindFor, DESIGN_RETRY_DELAYS, REPAIR_RETRY_DELAY, DESIGN_RETRY_THINKING_BUDGETS, DESIGN_TEMPERATURE, designPrompt, designProviderOptions, type DesignRequest } from "./design-request"
 import { REPLACEMENT_MARK, RESTART_MARK } from "./design-stream"
 import { issueSummary, needsRepair, repairIsBetter, repairProblems, touchedBy, validate, type Issue, type ValidationContext } from "./design-validator"
 import { elementsOf, parseHtml } from "./html-tree"
@@ -120,9 +120,10 @@ export type GenerateDesignOptions = {
     // was sent, is tried again in the same response (up to twice): the client reads a restart. A call
     // the provider failed before anything was sent is tried again either way.
     retry?: boolean
-    // The waits before retries, ms (tests pass zeros): the design's retries take them in order, then the
-    // repair's retry the next one left; past the end, the last repeats
+    // The waits before the design's retries, ms, in order (tests pass zeros), and before the repair
+    // call's one retry
     retryDelays?: readonly number[]
+    repairRetryDelay?: number
     // How long one call may go with nothing new before it's aborted and counted as a failed call, and
     // how long it may run in all before it's cut and tried with less thinking, ms (tests pass a few)
     attemptTimeoutMs?: number
@@ -403,15 +404,9 @@ export async function* generateDesign(options: GenerateDesignOptions): AsyncGene
     let html = ''
     const delays = options.retryDelays ?? DESIGN_RETRY_DELAYS
     const jitter = options.retryJitter ?? (() => Math.round(Math.random() * 250))
-    // Every retry this design makes, the repair's included, waits the next step of one schedule
-    let waited = 0
-    const nextDelay = () => delays[Math.min(waited++, delays.length - 1)] ?? 0
-    // Before retrying a call the provider failed: jittered, so failed calls don't all come back at once,
-    // and at least as long as a 429's Retry-After
-    const providerDelay = (error: ProviderCallError) => {
-        const delay = nextDelay()
-        return Math.max(delay + (delay > 0 ? jitter() : 0), error.retryAfterMs ?? 0)
-    }
+    // A wait, jittered so failed calls don't all come back at once, and at least as long as a 429's
+    // Retry-After (already capped at MAX_RETRY_AFTER)
+    const waitFor = (delay: number, error: unknown) => Math.max(delay + (delay > 0 ? jitter() : 0), error instanceof ProviderCallError ? error.retryAfterMs ?? 0 : 0)
     // Two kinds of retry share the three attempts: a design that stopped early, or was still streaming at
     // the call's time limit, is tried with less thinking (4,096, then 1,024, then 0); a call the provider
     // failed or that went silent is tried as it was. A safety block (content-filter) or a 400 isn't tried
@@ -429,7 +424,8 @@ export async function* generateDesign(options: GenerateDesignOptions): AsyncGene
             // An early stop or a provider failure with nothing sent yet is tried again for any client
             const allowed = (stopped || failed) && (sent === 0 || options.retry)
             if (!allowed || tries >= DESIGN_MAX_ATTEMPTS || options.abortSignal?.aborted || options.canCall?.() === false) throw error
-            const delay = stopped ? nextDelay() : providerDelay(error as ProviderCallError)
+            // About 1s before the second attempt and about 5s before the third, whichever kind of retry
+            const delay = waitFor(delays[Math.min(tries, delays.length) - 1] ?? 0, error)
             if (stopped) {
                 thinking = Math.min(thinking + 1, DESIGN_RETRY_THINKING_BUDGETS.length - 1)
                 console.warn(`[design] The design stopped before it was finished (${(error as IncompleteDesignError).finishReason}); trying again with a thinking budget of ${DESIGN_RETRY_THINKING_BUDGETS[thinking]}`)
@@ -488,7 +484,7 @@ export async function* generateDesign(options: GenerateDesignOptions): AsyncGene
             repaired = await repairOnce()
         } catch (error) {
             if (!(error instanceof ProviderCallError) || !error.retryable || options.abortSignal?.aborted || options.canCall?.() === false) throw error
-            await wait(providerDelay(error), options.abortSignal)
+            await wait(waitFor(options.repairRetryDelay ?? REPAIR_RETRY_DELAY, error), options.abortSignal)
             if (options.abortSignal?.aborted) throw error
             repaired = await repairOnce()
         }

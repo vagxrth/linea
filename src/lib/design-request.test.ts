@@ -3,7 +3,7 @@ import type { StyleGuide } from "@/redux/api/style-guide"
 import { BANNED_COPY_WORDS, COPY_POLICY, COPY_REMINDER, designSystemPrompt, GENERATION_MODES, PAGE_KINDS, PAGE_RECIPES } from "@/prompts"
 import { EVAL_FIXTURES } from "../../scripts/eval-fixtures"
 import { buildDesignContract } from "./design-contract"
-import { DESIGN_ATTEMPT_TIMEOUT_MS, DESIGN_MAX_ATTEMPTS, DESIGN_MAX_OUTPUT_TOKENS, DESIGN_PROVIDER_OPTIONS, DESIGN_RETRY_DELAYS, DESIGN_RETRY_THINKING_BUDGETS, designProviderOptions, DESIGN_TEMPERATURE, DESIGN_THINKING_BUDGET, designPrompt, designRequestText, pageKindFor, WORKFLOW_PAGE_TYPES } from "./design-request"
+import { DESIGN_ATTEMPT_TIMEOUT_MS, DESIGN_MAX_ATTEMPTS, DESIGN_MAX_OUTPUT_TOKENS, DESIGN_PROVIDER_OPTIONS, DESIGN_RETRY_DELAYS, REPAIR_RETRY_DELAY, DESIGN_RETRY_THINKING_BUDGETS, designProviderOptions, DESIGN_TEMPERATURE, DESIGN_THINKING_BUDGET, designPrompt, designRequestText, pageKindFor, WORKFLOW_PAGE_TYPES } from "./design-request"
 import { buildImageManifest } from "./image-manifest"
 import { OUTLINE_VERSION, truncateOutline, type FrameOutline } from "./wireframe-outline"
 
@@ -203,10 +203,11 @@ describe("the request text", () => {
         // Thinking counts against the output limit, so it's capped well under it
         expect(DESIGN_THINKING_BUDGET).toBe(4_096)
         expect(DESIGN_PROVIDER_OPTIONS).toEqual({ google: { thinkingConfig: { thinkingBudget: 4_096 } } })
-        // Retries think less: 4,096, then 1,024, then none, after 500ms and 1,500ms; a repair's retry takes
-        // the next wait, up to 5s. Three calls at most for the design, each with 75s before it's aborted.
+        // Retries think less: 4,096, then 1,024, then none, after about 1s and about 5s; a repair's one retry
+        // waits 0.5s. Three calls at most for the design, each with 75s before it's aborted.
         expect(DESIGN_RETRY_THINKING_BUDGETS).toEqual([4_096, 1_024, 0])
-        expect(DESIGN_RETRY_DELAYS).toEqual([500, 1_500, 5_000])
+        expect(DESIGN_RETRY_DELAYS).toEqual([1_000, 5_000])
+        expect(REPAIR_RETRY_DELAY).toBe(500)
         expect(DESIGN_MAX_ATTEMPTS).toBe(3)
         expect(DESIGN_ATTEMPT_TIMEOUT_MS).toBe(75_000)
         expect(designProviderOptions(0)).toEqual({ google: { thinkingConfig: { thinkingBudget: 0 } } })

@@ -74,15 +74,24 @@ const modelAnswers = (...answers: [chunks: string[], finishReason: string][]) =>
 // A design split into chunks as a model streams it, cut mid-tag
 const inChunks = (html: string, size = 700) => html.match(new RegExp(`[\\s\\S]{1,${size}}`, "g"))!
 
+// The real setTimeout, before any test spies on it
+const realSetTimeout = globalThis.setTimeout
+// The waits between retries (about 1s, then about 5s) pass at once here, or a test that retries would
+// sit through them; the tests that check them read them with waitsDuring. A call's own deadlines run on
+// node:timers, which this doesn't reach.
+const skipWaits = () => vi.spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, ms?: number) => realSetTimeout(callback, (ms ?? 0) >= 500 ? 0 : ms)) as typeof setTimeout)
+
 beforeEach(() => {
     vi.clearAllMocks()
     vi.spyOn(console, "error").mockImplementation(() => {})
     vi.spyOn(console, "warn").mockImplementation(() => {})
     vi.spyOn(console, "info").mockImplementation(() => {})
+    skipWaits()
 })
 
 afterEach(() => {
     vi.unstubAllGlobals()
+    if (vi.isMockFunction(globalThis.setTimeout)) vi.mocked(globalThis.setTimeout).mockRestore()
 })
 
 describe("getStyleGuide", () => {
@@ -483,17 +492,15 @@ describe("a design that stops before it's finished", () => {
         expect(designLines().map((line) => /"attempt":(\d)/.exec(line)![1])).toEqual(["1", "2", "3"])
     })
 
-    it("waits 500ms, then 1500ms, before the retries", async () => {
+    it("waits about 1s, then about 5s, each with jitter, before the retries", async () => {
         const waits: number[] = []
-        const real = globalThis.setTimeout
-        vi.spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, ms?: number) => {
-            if (ms === 500 || ms === 1500) waits.push(ms)
-            return real(callback, 0)
+        vi.mocked(globalThis.setTimeout).mockImplementation(((callback: () => void, ms?: number) => {
+            if ((ms ?? 0) >= 500) waits.push(ms!)
+            return realSetTimeout(callback, 0)
         }) as typeof setTimeout)
         modelAnswers([half, "unknown"], [half, "unknown"], [inChunks(DASHBOARD_REPAIRED), "stop"])
-        for await (const chunk of generateDesign({ model: { modelId: "gemini-2.5-flash" } as never, design, attachments: [], repair: false, retry: true })) void chunk
-        expect(waits).toEqual([500, 1500])
-        vi.mocked(globalThis.setTimeout).mockRestore()
+        for await (const chunk of generateDesign({ model: { modelId: "gemini-2.5-flash" } as never, design, attachments: [], repair: false, retry: true, retryJitter: () => 120 })) void chunk
+        expect(waits).toEqual([1120, 5120])
     })
 
     it("breaks off when all three attempts stop early: never a fourth", async () => {
@@ -559,7 +566,7 @@ describe("a call the model's provider fails", () => {
     const repaired = resolveDesignHtml(DASHBOARD_REPAIRED, manifest, colors)
     const charged = () => vi.mocked(ConsumeCreditsQuery).mockResolvedValue({ ok: true, balance: 3 } as Awaited<ReturnType<typeof ConsumeCreditsQuery>>)
     const designLines = () => vi.mocked(console.info).mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith("[design] ")).map((line) => JSON.parse(line.slice(9)))
-    const quick = { model: { modelId: "gemini-2.5-flash" } as never, design, attachments: [], repair: false, retry: true, retryDelays: [0, 0] as const }
+    const quick = { model: { modelId: "gemini-2.5-flash" } as never, design, attachments: [], repair: false, retry: true, retryDelays: [0, 0] as const, repairRetryDelay: 0 }
     const drain = async (generator: AsyncGenerator<string>) => { let text = ""; for await (const chunk of generator) text += chunk; return text }
 
     beforeEach(() => vi.spyOn(console, "info").mockImplementation(() => {}))
@@ -614,38 +621,43 @@ describe("a call the model's provider fails", () => {
         expect(designLines().map(({ attempt, error }) => [attempt, error])).toEqual([[1, "http 503"], [2, "http 503"], [3, "http 503"]])
     })
 
-    it("waits 500ms then 1500ms plus jitter, or a 429's longer Retry-After", async () => {
+    // The waits generateDesign makes, from setTimeout, while the calls themselves answer at once
+    const waitsDuring = async (run: () => Promise<unknown>) => {
         const waits: number[] = []
-        const real = globalThis.setTimeout
-        vi.spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, ms?: number) => {
+        vi.mocked(globalThis.setTimeout).mockImplementation(((callback: () => void, ms?: number) => {
             if ((ms ?? 0) >= 500) waits.push(ms!)
-            return real(callback, 0)
+            return realSetTimeout(callback, 0)
         }) as typeof setTimeout)
+        await run()
+        return waits
+    }
+
+    it("waits about 1s then about 5s plus jitter, or a 429's longer Retry-After", async () => {
         modelFails(providerError(503))
-        modelFails(providerError(429, { responseHeaders: { "retry-after": "4" } }))
+        modelFails(providerError(429, { responseHeaders: { "retry-after": "8" } }))
         modelAnswers([inChunks(DASHBOARD_REPAIRED), "stop"])
-        await drain(generateDesign({ ...quick, retryDelays: undefined, retryJitter: () => 120 }))
-        expect(waits).toEqual([620, 4000])
-        vi.mocked(globalThis.setTimeout).mockRestore()
+        expect(await waitsDuring(() => drain(generateDesign({ ...quick, retryDelays: undefined, retryJitter: () => 120 })))).toEqual([1120, 8000])
     })
 
-    it("gives the repair's retry the next wait, 5s, once the design took both of its own", async () => {
-        const waits: number[] = []
-        const real = globalThis.setTimeout
-        vi.spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, ms?: number) => {
-            if ((ms ?? 0) >= 500) waits.push(ms!)
-            return real(callback, 0)
-        }) as typeof setTimeout)
+    it("waits no longer than 10s for a 429's Retry-After, however long it asks for", async () => {
+        modelFails(providerError(429, { responseHeaders: { "retry-after": "30" } }))
+        modelFails(providerError(503))
+        modelAnswers([inChunks(DASHBOARD_REPAIRED), "stop"])
+        expect(await waitsDuring(() => drain(generateDesign({ ...quick, retryDelays: undefined, retryJitter: () => 120 })))).toEqual([10_000, 5120])
+        expect(streamText).toHaveBeenCalledTimes(3)
+    })
+
+    it("waits 0.5s plus jitter before the repair's retry, whatever the design's own retries took", async () => {
         modelFails(providerError(503))
         modelFails(providerError(503))
         modelAnswers([inChunks(DASHBOARD_INITIAL), "stop"])
         modelFails(providerError(503))
         modelAnswers([inChunks(DASHBOARD_REPAIRED), "stop"])
-        const text = await drain(generateDesign({ ...quick, repair: true, retryDelays: undefined, retryJitter: () => 120 }))
-        expect(waits).toEqual([620, 1620, 5120])
+        let text = ""
+        const waits = await waitsDuring(async () => { text = await drain(generateDesign({ ...quick, repair: true, retryDelays: undefined, repairRetryDelay: undefined, retryJitter: () => 120 })) })
+        expect(waits).toEqual([1120, 5120, 620])
         expect(streamText).toHaveBeenCalledTimes(5)
         expect(finalDesign(text)).toBe(repaired)
-        vi.mocked(globalThis.setTimeout).mockRestore()
     })
 
     it("shares the three attempts with a design that stops early: a cut-off design, then a 503, then one more, and no fourth", async () => {
