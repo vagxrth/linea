@@ -5,7 +5,7 @@ import { EVAL_FIXTURES } from "../../scripts/eval-fixtures"
 import { chargedGeneration } from "./credits"
 import { buildDesignContract } from "./design-contract"
 import { generateDesign, ProviderCallError, type AttemptReport } from "./design-generation"
-import { DESIGN_ATTEMPT_TIMEOUT_MS, type DesignRequest } from "./design-request"
+import { DESIGN_ATTEMPT_MAX_MS, DESIGN_ATTEMPT_TIMEOUT_MS, type DesignRequest } from "./design-request"
 import { DESIGN_STREAM_HEADERS, RESTART_MARK } from "./design-stream"
 import { buildImageManifest } from "./image-manifest"
 
@@ -29,8 +29,9 @@ const event = (text: string, finished: boolean) =>
     })}\r\n\r\n`
 
 // What each call does: answers with the whole page; sends `sent` and then the connection drops; never
-// answers at all; or sends `sent` and then nothing more. The last two end only when the call is aborted.
-type Answer = { page: true } | { drop: true; sent: string } | { hang: true } | { stall: true; sent: string }
+// answers at all; sends `sent` and then nothing more (the last two end only when the call is aborted);
+// or sends the page in `pieces` parts `gapMs` apart, as a long page streams, finishing on the last
+type Answer = { page: true } | { drop: true; sent: string } | { hang: true } | { stall: true; sent: string } | { steady: true; pieces: number; gapMs: number }
 const fakeGemini = (answers: Answer[]) => {
     let calls = 0
     const fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
@@ -48,6 +49,19 @@ const fakeGemini = (answers: Answer[]) => {
                 if ("page" in answer) {
                     controller.enqueue(encoder.encode(event(PAGE, true)))
                     controller.close()
+                    return
+                }
+                if ("steady" in answer) {
+                    const size = Math.ceil(PAGE.length / answer.pieces)
+                    const send = (index: number) => {
+                        if (signal?.aborted) return
+                        const last = index === answer.pieces - 1
+                        controller.enqueue(encoder.encode(event(PAGE.slice(index * size, (index + 1) * size), last)))
+                        if (last) controller.close()
+                        else setTimeout(() => send(index + 1), answer.gapMs)
+                    }
+                    void aborted().catch((reason: unknown) => controller.error(reason))
+                    send(0)
                     return
                 }
                 if (answer.sent) controller.enqueue(encoder.encode(event(answer.sent, false)))
@@ -132,15 +146,41 @@ describe("a connection that drops while the design streams (real SDK, fake fetch
 
 describe("a call that runs out of time (real SDK, fake fetch that honours its signal)", () => {
     // Each call gets 40ms here, not 75s
-    const run = (answers: Answer[], retry: boolean, options: { abortSignal?: AbortSignal; attemptTimeoutMs?: number } = {}) => {
+    const run = (answers: Answer[], retry: boolean, options: { abortSignal?: AbortSignal; attemptTimeoutMs?: number; attemptMaxMs?: number } = {}) => {
         const { fetch, model } = fakeGemini(answers)
         const attempts: AttemptReport[] = []
         const generator = generateDesign({ model, design, attachments: [], repair: false, retry, retryDelays: [0, 0], attemptTimeoutMs: 40, onAttempt: (report) => attempts.push(report), ...options })
         return { fetch, generator, attempts }
     }
 
-    it("is 75 seconds a call unless set", () => {
+    it("is 75 seconds of silence a call, and 150 seconds in all, unless set", () => {
         expect(DESIGN_ATTEMPT_TIMEOUT_MS).toBe(75_000)
+        expect(DESIGN_ATTEMPT_MAX_MS).toBe(150_000)
+    })
+
+    it("a long page that keeps streaming past the silence limit isn't cut: only silence counts", async () => {
+        // 15 chunks 8ms apart, about 120ms in all, against 40ms of silence allowed: never quiet that long
+        const { fetch, generator, attempts } = run([{ steady: true, pieces: 15, gapMs: 8 }], false)
+        expect(await drain(generator)).toBe(PAGE)
+        expect(fetch).toHaveBeenCalledTimes(1)
+        expect(attempts).toEqual([expect.objectContaining({ attempt: 1, finishReason: "stop" })])
+        expect(attempts[0].ms).toBeGreaterThan(40)
+    })
+
+    it("one still streaming at its time limit: cut, and tried again with less thinking, as a design that stopped early", async () => {
+        const { fetch, generator, attempts } = run([{ steady: true, pieces: 40, gapMs: 8 }, { page: true }], true, { attemptMaxMs: 60 })
+        const text = await drain(generator)
+        const [before, after, ...rest] = text.split(RESTART_MARK)
+        expect(rest).toEqual([])
+        // Some of the page went out before the cut (the image resolver closes the <style> it held open)
+        expect(before.startsWith("<div data-generated-ui>")).toBe(true)
+        expect(after).toBe(PAGE)
+        expect(fetch).toHaveBeenCalledTimes(2)
+        // The second call thinks less, as after an early stop, so more of the time goes to the page
+        const budgets = fetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).generationConfig.thinkingConfig.thinkingBudget)
+        expect(budgets).toEqual([4_096, 1_024])
+        expect(attempts[0]).toMatchObject({ attempt: 1, finishReason: "partial", error: "time-limit" })
+        expect(attempts[0].streamed).toBeGreaterThan(0)
     })
 
     it("with no answer at all: aborted at its deadline, logged as a timeout, and tried again quietly", async () => {
@@ -163,7 +203,8 @@ describe("a call that runs out of time (real SDK, fake fetch that honours its si
         expect(before.startsWith(HALF)).toBe(true)
         expect(after).toBe(PAGE)
         expect(fetch).toHaveBeenCalledTimes(2)
-        expect(attempts[0]).toMatchObject({ attempt: 1, error: "timeout" })
+        // Logged as a call that sent part of the page and then went silent, not as one that sent nothing
+        expect(attempts[0]).toMatchObject({ attempt: 1, finishReason: "partial", error: "timeout", streamed: HALF.length })
     })
 
     it("partway through, for a client that can't restart: a ProviderCallError, timeout", async () => {

@@ -6,6 +6,7 @@ import { buildDesignContract } from "./design-contract"
 import { BANNED_PATTERNS, errorCount, touchedBy, issueSummary, MAX_BAR_DRIFT, needsRepair, REPAIR_LIST_LIMIT, repairablePlaces, repairIsBetter, repairProblems, validate, type Issue, type ValidationContext } from "./design-validator"
 import { keepsContent, validationContextFor } from "./design-generation"
 import { buildImageManifest } from "./image-manifest"
+import type { OutlineNode } from "./wireframe-outline"
 import { DASHBOARD_INITIAL, DASHBOARD_REFINE, DASHBOARD_REPAIRED, LANDING_INITIAL, LANDING_REFINE, RUN2_DASHBOARD_INITIAL, RUN2_DASHBOARD_REFINE, RUN2_LANDING_INITIAL, RUN2_SETTINGS_INITIAL, RUN3_DASHBOARD_INITIAL, RUN3_LANDING_INITIAL, RUN3_SETTINGS_INITIAL, RUN3_WORKFLOW_SETTINGS, RUN4_LANDING_INITIAL, RUN4_SETTINGS_INITIAL, RUN4_WORKFLOW_SETTINGS, RUN5_LANDING_INITIAL, SETTINGS_INITIAL, evalRequestFor } from "./design-validator.fixtures"
 
 const [landingFixture, dashboardFixture, settingsFixture] = EVAL_FIXTURES
@@ -13,6 +14,8 @@ const [landing, dashboard, settings] = EVAL_FIXTURES.map((fixture) => buildDesig
 
 const ofKind = (issues: Issue[], kind: Issue["kind"]) => issues.filter((issue) => issue.kind === kind)
 const errors = (issues: Issue[]) => issues.filter((issue) => issue.severity === "error")
+// The figures a price warning quotes, in order: "$28", "$54"
+const quotedFigures = (issue: Issue | undefined) => (issue ? [...(/^Prices the request never gave: (.+?) \(in /.exec(issue.message)?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((match) => match[1]) : [])
 // The quoted texts a message names: "Processing" in <td …>
 const quoted = (issue: Issue) => [...issue.message.matchAll(/"([^"]+)" in </g)].map((match) => match[1])
 
@@ -513,15 +516,58 @@ describe("switch tracks", () => {
         const [issue] = tracks(RUN4_SETTINGS_INITIAL)
         // A warning, but one the repair is sent for
         expect(issue).toMatchObject({ severity: "warning", repairable: true, count: 2 })
-        expect(issue.message).toMatch(/^2 switch tracks \(in \[data-node="tgl-1"\], \[data-node="tgl-2"\]\) 1\.12:1 against the card when off \(#EEEDEA on #FBFAF7\), under 1\.4:1, so the switch barely shows\. Draw the off track in bg-\[var\(--c-muted-foreground\)\] \(#[0-9A-F]{6}, \d+\.\d\d:1, with --c-muted-foreground declared on \[data-generated-ui\]\) in place of its c-muted-bg, which would win over it\.$/)
+        expect(issue.message).toMatch(/^2 switch tracks \(in \[data-node="tgl-1"\], \[data-node="tgl-2"\]\) 1\.12:1 against the card when off \(#EEEDEA on #FBFAF7\), under 1\.4:1, so the switch barely shows\. Draw the off track in bg-\[var\(--c-muted-foreground\)\] \(#[0-9A-F]{6}, \d+\.\d\d:1\) in place of its c-muted-bg, which would win over it, and add \[data-generated-ui\] \{ --c-muted-foreground: #[0-9A-F]{6} \} to the <style> block, since the page doesn't declare it\.$/)
         // The contract's border color is too faint on this card as well (1.34:1), so no border is offered
         expect(issue.message).not.toContain("border")
+    })
+
+    // A small page on run 4's contract, its variables declared, with `body` inside a card
+    const onCard = (body: string) => `<div data-generated-ui>${/<style>[\s\S]*?<\/style>/.exec(declared)![0]}<div class="c-bg c-fg"><section id="plan" class="c-card-bg c-card-fg p-4">${body}</section></div></div>`
+    const offTrack = '<label class="relative inline-flex"><input type="checkbox" class="peer sr-only"><div class="w-11 h-6 c-muted-bg rounded-full peer-checked:!bg-[var(--c-primary)]"><span class="sr-only">Email me</span></div></label>'
+
+    it("passes what turns on like a switch but isn't one: radio cards, a filter chip, a custom checkbox or radio dot", () => {
+        // A real off switch on this card, its sr-only label inside it, as the control
+        expect(tracks(onCard(offTrack))).toHaveLength(1)
+        // A plan picker's radio cards, with the card's own fill
+        const radioCard = (name: string) => `<label><input type="radio" name="plan" class="peer sr-only"><div class="c-card-bg c-card-fg border c-border rounded-lg p-4 peer-checked:!bg-[var(--c-primary)]">${name}</div></label>`
+        expect(tracks(onCard(radioCard("Office Foliage") + radioCard("Team")))).toEqual([])
+        // A filter chip: its label is its own text
+        expect(tracks(onCard('<label><input type="checkbox" class="peer sr-only"><span class="px-3 py-1 rounded-full border c-border peer-checked:!bg-[var(--c-primary)]">Organic</span></label>'))).toEqual([])
+        // A custom checkbox's box and a radio's dot are as tall as they're wide
+        expect(tracks(onCard('<label class="flex gap-2"><input type="checkbox" class="peer sr-only"><div class="w-4 h-4 rounded border c-border c-card-bg peer-checked:!bg-[var(--c-primary)]"></div><span>Email me</span></label>'))).toEqual([])
+        expect(tracks(onCard('<label class="flex gap-2"><input type="radio" name="size" class="peer sr-only"><div class="size-4 rounded-full border c-border peer-checked:!bg-[var(--c-primary)]"></div><span>Small</span></label>'))).toEqual([])
+    })
+
+    it("reads a track's border as it's drawn on the card, so border-transparent or border-black/5 doesn't set it apart", () => {
+        const roleSwitch = (classes: string) => onCard(`<button type="button" role="switch" aria-checked="false" class="relative inline-flex h-6 w-11 rounded-full ${classes} c-muted-bg"><span class="h-5 w-5 rounded-full c-card-bg"></span></button>`)
+        expect(tracks(roleSwitch(""))).toHaveLength(1)
+        expect(tracks(roleSwitch("border-2 border-transparent"))).toHaveLength(1)
+        expect(tracks(roleSwitch("border border-black/5"))).toHaveLength(1)
+        // Drawn in a color that shows, a border does
+        expect(tracks(roleSwitch("border !border-[var(--c-muted-foreground)]"))).toEqual([])
+    })
+
+    it("changes a fill the page's own CSS or an inline style sets where it's set, and doesn't send it to the repair", () => {
+        const fromRule = onCard('<style>[data-generated-ui] .switch-track { background-color: #EEEDEA }</style><button type="button" role="switch" aria-checked="false" class="switch-track h-6 w-11 rounded-full"></button>')
+        const [rule] = tracks(fromRule)
+        expect(rule.message).toMatch(/Draw the off track in var\(--c-muted-foreground\) \(#[0-9A-F]{6}, \d+\.\d\d:1\): its fill comes from the page's own CSS or an inline style, so change it there, since a class beside it would lose, declared on \[data-generated-ui\]\.$/)
+        // No class swap fixes it in place, and this contract's border color is too faint to offer a border
+        expect(rule.repairable).toBeUndefined()
+        const [inline] = tracks(onCard('<button type="button" role="switch" aria-checked="false" class="h-6 w-11 rounded-full" style="background-color: #EEEDEA"></button>'))
+        expect(inline.message).toContain("its fill comes from the page's own CSS or an inline style")
+        // A class added beside the rule loses, and isn't then named as the track's fill
+        const [after] = tracks(fromRule.replace('class="switch-track', 'class="switch-track bg-[var(--c-muted-foreground)]'))
+        expect(after.message).toContain("its fill comes from the page's own CSS or an inline style")
+        // A track with no fill of its own takes the class as it is
+        const [bare] = tracks(onCard('<button type="button" role="switch" aria-checked="false" class="h-6 w-11 rounded-full"></button>'))
+        expect(bare).toMatchObject({ repairable: true })
+        expect(bare.message).toMatch(/Draw the off track in bg-\[var\(--c-muted-foreground\)\] \(#[0-9A-F]{6}, \d+\.\d\d:1\), declared on \[data-generated-ui\]\.$/)
     })
 
     it("offers a 1px border too when the contract's border color shows on the card", () => {
         const darkBorder = { ...settings, colors: { ...settings.colors, border: "#9A9893" } }
         const [issue] = ofKind(validate(RUN4_SETTINGS_INITIAL, darkBorder, { mode: "initial" }), "switch-track")
-        expect(issue.message).toMatch(/in place of its c-muted-bg, which would win over it, or keep its fill and give it a 1px border: border c-border \(#9A9893, \d+\.\d\d:1\)\.$/)
+        expect(issue.message).toMatch(/in place of its c-muted-bg, which would win over it, and add \[data-generated-ui\] \{ --c-[a-z-]+: #[0-9A-F]{6} \} to the <style> block, since the page doesn't declare it\. Or keep its fill and give it a 1px border: border c-border \(#9A9893, \d+\.\d\d:1\)\.$/)
     })
 
     it("passes a track whose fill or border shows on the card, and not one whose border is as faint as its fill", () => {
@@ -547,7 +593,8 @@ describe("colors off the palette", () => {
         const [issue] = ofKind(validate(RUN4_WORKFLOW_SETTINGS, landing, { mode: "workflow" }), "color")
         // The knob's border: no .c-* class reaches a pseudo-element, so the swap keeps the after:
         expect(issue).toMatchObject({ severity: "warning", repairable: true, count: 2 })
-        expect(issue.message).toBe("Color #D1D5DC isn't in the design contract: after:border-gray-300 ×2. Use the contract's colors instead: here --c-border (after:border-[var(--c-border)] in place of after:border-gray-300), declared on [data-generated-ui].")
+        // Run 4's page never declares the contract's variables, so the swap's message adds the declaration
+        expect(issue.message).toBe("Color #D1D5DC isn't in the design contract: after:border-gray-300 ×2. Use the contract's colors instead: here --c-border (after:border-[var(--c-border)] in place of after:border-gray-300), and add [data-generated-ui] { --c-border: #CDBFB2 } to the <style> block, since the page doesn't declare it.")
         const [fill] = ofKind(check(card('<div class="bg-gray-300 h-4"></div>')), "color")
         expect(fill.message).toMatch(/Use the contract's colors instead: here --c-[a-z-]+ \(bg-\[var\(--c-[a-z-]+\)\]\)/)
     })
@@ -560,7 +607,7 @@ describe("warnings the repair is sent for", () => {
         const lines = ofKind(check(card('<ul class="md:divide-stone-200/60 !border-b-zinc-300"><li>A</li></ul>')), "color")
         expect(lines.map((line) => [line.severity, line.repairable])).toEqual([["warning", true], ["warning", true]])
         // Each swap keeps the class's variant, side, opacity and !, since no variant reaches a .c-* class
-        expect(lines.map((line) => /here --c-border \((.+)\), declared/.exec(line.message)?.[1]).sort()).toEqual([
+        expect(lines.map((line) => /here --c-border \((.+?)\)(?:, declared|, and add|\.$)/.exec(line.message)?.[1]).sort()).toEqual([
             "!border-b-[var(--c-border)] in place of !border-b-zinc-300",
             "md:divide-[var(--c-border)]/60 in place of md:divide-stone-200/60",
         ])
@@ -572,6 +619,46 @@ describe("warnings the repair is sent for", () => {
         expect(asked.repairable).toBeUndefined()
         expect(needsRepair(check(card('<a class="border hover:border-zinc-300">A</a>')))).toBe(false)
         expect(needsRepair(check(card('<ul class="border border-zinc-300"><li>A</li></ul>')))).toBe(true)
+    })
+
+    it("keep a border's swap in the layer beside a border color for a state or a screen size, and give a variant the ! beside c-border", () => {
+        const swaps = (html: string) => ofKind(check(html), "color").map((issue) => /here --c-border \((.+?)\)(?:, declared|, and add|\.$)/.exec(issue.message)?.[1])
+        // Beside focus:border-[var(--c-primary)], c-border would win over the focus color: the swap stays in the layer
+        expect(swaps(card('<input id="email" class="h-10 border border-gray-300 focus:border-[var(--c-primary)] c-input-bg">'))).toEqual(["border-[var(--c-border)] in place of border-gray-300"])
+        // A screen-size border color on the same element: both stay in the layer, with no ! needed
+        expect(swaps(card('<div class="border-b border-gray-200 md:border-b-0 md:border-r md:border-gray-200">A</div>'))).toEqual(["border-[var(--c-border)] in place of border-gray-200, md:border-[var(--c-border)] in place of md:border-gray-200"])
+        // Beside c-border, a variant on the element's own border takes the ! to win over it; a knob's doesn't need it
+        expect(swaps(card('<div class="border c-border md:border-gray-200">A</div>'))).toEqual(["md:!border-[var(--c-border)] in place of md:border-gray-200"])
+        expect(swaps(card('<div class="border c-border after:border after:border-gray-300">A</div>'))).toEqual(["after:border-[var(--c-border)] in place of after:border-gray-300"])
+        // With neither, a plain border is c-border
+        expect(swaps(card('<div class="border border-gray-200">A</div>'))).toEqual(["c-border in place of border-gray-200"])
+    })
+
+    it("are repaired by their swaps without a new error: c-border would beat the focus color, the layered swap doesn't", () => {
+        const vars = `<style>[data-generated-ui] { --c-border: ${dashboard.colors.border}; --c-primary: ${dashboard.colors.primary} }</style>`
+        const input = (classes: string) => check(card(`${vars}<input id="email" class="h-10 border ${classes} focus:border-[var(--c-primary)] c-input-bg">`))
+        const before = input("border-gray-300")
+        expect(needsRepair(before)).toBe(true)
+        const swapped = input("border-[var(--c-border)]")
+        expect(errors(swapped)).toEqual([])
+        expect(repairIsBetter(before, swapped)).toBe(true)
+        // What the swap used to be: c-border, which leaves the focus color never showing
+        expect(ofKind(input("c-border"), "contract-variant")).toHaveLength(1)
+        // The same for a screen-size border beside a plain one
+        const strip = (classes: string) => check(card(`${vars}<div class="border-b md:border-b-0 md:border-r ${classes}">A</div>`))
+        expect(repairIsBetter(strip("border-gray-200 md:border-gray-200"), strip("border-[var(--c-border)] md:border-[var(--c-border)]"))).toBe(true)
+        expect(ofKind(strip("c-border md:border-[var(--c-border)]"), "contract-variant")).toHaveLength(1)
+    })
+
+    it("say the variable a swap uses is declared when the page declares it, and give the declaration when it doesn't", () => {
+        const knob = '<div class="relative after:absolute after:border after:border-gray-300">A</div>'
+        const [missing] = ofKind(check(card(knob)), "color")
+        expect(missing.message).toMatch(new RegExp(`\\(after:border-\\[var\\(--c-border\\)\\] in place of after:border-gray-300\\), and add \\[data-generated-ui\\] \\{ --c-border: ${dashboard.colors.border.toUpperCase()} \\} to the <style> block, since the page doesn't declare it\\.$`))
+        const [present] = ofKind(check(card(`<style>[data-generated-ui] { --c-border: ${dashboard.colors.border} }</style>${knob}`)), "color")
+        expect(present.message).toMatch(/\(after:border-\[var\(--c-border\)\] in place of after:border-gray-300\), declared on \[data-generated-ui\]\.$/)
+        // c-border needs no variable, so nothing is said about one
+        const [plain] = ofKind(check(card('<div class="border border-gray-200">A</div>')), "color")
+        expect(plain.message).toMatch(/\(c-border in place of border-gray-200\)\.$/)
     })
 
     it("are only reported when the page already had them, unless the refine's request works on that part", () => {
@@ -665,6 +752,76 @@ describe("prices the request never gave", () => {
         expect(prices(settingsPage("<h3>Current plan</h3><p>$0 a month</p>"), { ...context, suppliedText: "Plan: Free" })).toEqual([])
     })
 
+    it('counts a price the wireframe names a component by as given: "Price $28" on a card', () => {
+        const request = evalRequestFor("eval-2026-12-04/landing-initial.html")
+        if (request.mode !== "initial" || !request.outline) throw new Error("run 5's landing page is an initial design from an outline")
+        const outline = request.outline
+        const [first, ...rest] = outline.nodes
+        const cards: OutlineNode[] = [{ id: "card-a", kind: "box", label: "Price $28", box: [0, 0, 10, 10] }, { id: "card-b", kind: "box", label: "Floor model, price 54", box: [10, 0, 20, 10] }]
+        const labelled: typeof request = { ...request, outline: { ...outline, nodes: [{ ...first, children: [...(first.children ?? []), ...cards] }, ...rest] } }
+        const context = validationContextFor(labelled)
+        expect(context.suppliedFigures).toBe("Price $28\nFloor model, price 54")
+        // Given, so not invented; and the label isn't copy, so the copy checks don't read it
+        expect(prices(RUN5_LANDING_INITIAL, context)).toEqual([])
+        expect(context.suppliedText).not.toContain("Price $28")
+        // A label with no figure adds nothing
+        expect(validationContextFor(evalRequestFor("eval-2026-12-04/landing-initial.html")).suppliedFigures).toBeUndefined()
+    })
+
+    it("reads a price split across inline elements as the line it makes, and a box of its own apart", () => {
+        const settingsPage = (body: string) => `<div data-generated-ui><main><div class="c-card-bg p-4">${body}</div></main></div>`
+        const context = { mode: "workflow", pageKind: "settings" } as const
+        const figures = (body: string) => prices(settingsPage(body), context).flatMap((issue) => quotedFigures(issue))
+        expect(figures('<p><span class="t-h2">$</span><span class="t-h2">48</span>/mo</p>')).toEqual(["$48"])
+        expect(figures('<p class="t-h2">$48<sup>.99</sup> <span>per month</span></p>')).toEqual(["$48.99"])
+        // A flex row's items are separate boxes: "Qty 2" beside "28 €" isn't "228 €"
+        expect(figures('<p class="flex gap-2"><span>Qty 2</span><span>28 € a month</span></p>')).toEqual(["28 €"])
+        // And so is a block inside a line, which keeps its words apart from the figure's
+        expect(figures('<p><span class="block">Plan</span><span>$12 per seat</span></p>')).toEqual(["$12"])
+    })
+
+    it("reads money written any way: the symbol after it, a code or Rs. before it, a decimal comma, thousands either way", () => {
+        const landingPage = (body: string, suppliedText?: string) => prices(page(body), { mode: "initial", pageKind: "landing", ...(suppliedText ? { suppliedText } : {}) })
+        expect(quotedFigures(landingPage("<p>Crates from 28 €</p><p>USD 45 each</p><p>Rs. 499 a box</p>")[0])).toEqual(["28 €", "USD 45", "Rs. 499"])
+        // The same amounts, as the brief writes them
+        expect(landingPage("<p>Crates from 28 €</p><p>USD 45 each</p><p>Rs. 499 a box</p>", "28, 45 and 499")).toEqual([])
+        expect(landingPage("<p>€28,00 a month</p>", "28 a month")).toEqual([])
+        expect(landingPage("<p>1.234,50 € a year</p><p>$1,234.50 a year</p>", "1234.5")).toEqual([])
+        expect(landingPage("<p>$1.234 a year</p>", "1,234")).toEqual([])
+        // One amount written two ways is one invented price
+        expect(landingPage("<p>$28 a month</p><p>Billed as $28.00</p>")[0].count).toBe(1)
+    })
+
+    it("counts a free plan as $0 given, but not a gluten-free loaf", () => {
+        const landingPage = (suppliedText: string) => prices(page("<p>$0 a month</p>"), { mode: "initial", pageKind: "landing", suppliedText })
+        expect(landingPage("Free delivery on every box")).toEqual([])
+        expect(landingPage("Gluten-free sourdough, baked daily")).toHaveLength(1)
+    })
+
+    it("takes plan words from the card's title or the figure's own line, and a period only right after the figure", () => {
+        const settingsPage = (body: string) => `<div data-generated-ui><main><div class="c-card-bg p-4">${body}</div></main></div>`
+        const context = { mode: "workflow", pageKind: "settings" } as const
+        // An activity list that mentions a plan says nothing about the order total beside it
+        expect(prices(settingsPage("<h3>Recent activity</h3><ul><li>Switched to the Pro plan</li><li>Order total $84.20</li></ul>"), context)).toEqual([])
+        // A payment record that mentions a monthly box later on isn't a price per month
+        expect(prices(settingsPage("<h3>Payments</h3><ul><li>Paid $84.20 on Nov 3 for the monthly box</li></ul>"), context)).toEqual([])
+        // Still a price: plan words in the card's title or the figure's own line, a period right after it, a lead
+        expect(prices(settingsPage("<h3>Your plan</h3><ul><li>Renews at $84.20</li></ul>"), context)).toHaveLength(1)
+        expect(prices(settingsPage("<ul><li>Pro plan: $84.20</li></ul>"), context)).toHaveLength(1)
+        expect(prices(settingsPage("<ul><li>$84.20 billed monthly</li></ul>"), context)).toHaveLength(1)
+        expect(prices(settingsPage("<ul><li>Next invoice billed yearly at $84.20</li></ul>"), context)).toHaveLength(1)
+        // A figure alone in its element reads the line beside it: <p>$48</p><p>per month</p>
+        expect(prices(settingsPage('<div class="flex gap-1"><p class="t-h2">$48</p><p>per month</p></div>'), context)).toHaveLength(1)
+    })
+
+    it("stays quick on a long run of digits and commas, written by the model or carried in a refine", () => {
+        const run = Array.from({ length: 80_000 }, (_, index) => index % 10).join(",")
+        const started = performance.now()
+        prices(page(`<p>${run} USD</p><p>${run}</p>`), { mode: "initial", pageKind: "landing", suppliedText: run })
+        // Linear: a few milliseconds here. Read from every comma, as it once was, this took seconds
+        expect(performance.now() - started).toBeLessThan(1000)
+    })
+
     it("leaves a dashboard's amounts, and a refine, alone", () => {
         expect(ofKind(check(DASHBOARD_INITIAL, { mode: "initial", pageKind: "dashboard" }), "price")).toEqual([])
         expect(prices(page("<p>From $24 a month</p>"), { mode: "refine" })).toEqual([])
@@ -694,7 +851,8 @@ describe("chart bars out of step with their numbers", () => {
         // One wrong of six: 120 drawn at 40%
         const [one] = scale(bars([["65", 45], ["82", 60], ["110", 80], ["95", 70], ["130", 95], ["120", 40]]))
         expect(one.count).toBe(1)
-        expect(one.message).toBe('1 chart bar (in #orders) out of step with its printed value: "120" is drawn at height 40%, where the other bars put it at 87%. Size every bar as its value ÷ the largest value × 100% of a row with a set height (120 of 130 is height: 92%), so the bars compare as the numbers do.')
+        // One size to draw it at, as the other bars have it (the tallest, 130, is drawn at 95%, not 100%)
+        expect(one.message).toBe('1 chart bar (in #orders) out of step with its printed value: "120" is drawn at height 40%, where the other bars put it at 87%. Draw it at height: 87%, so the bars compare as the numbers do.')
         expect(MAX_BAR_DRIFT).toBe(0.25)
     })
 
@@ -707,6 +865,94 @@ describe("chart bars out of step with their numbers", () => {
         const fixed = chart([["48", 96], ["62", 128], ["55", 112], ["84", 40]].map(([value, height], index) => `<div class="flex-1 flex flex-col h-full justify-end"><span>${value}</span><div class="w-full c-primary-bg" style="height: ${height}px"></div><span>Week ${index + 1}</span></div>`).join(""))
         expect(scale(fixed)[0].message).toContain('"84" is drawn at height 40px, where the other bars put it at 170px')
     })
+
+    it("gives one size to draw the bar at in its own terms, and a new scale for all when the others' would overflow", () => {
+        // A share drawn at 80%: draw it at its value
+        const [share] = scale(shares([80, 18, 65]))
+        expect(share.message).toMatch(/"42%" is drawn at width 80%, where the other bars put it at 42%\. Draw it at width: 42%, so the bars compare as the numbers do\.$/)
+        // Following that clears the warning (the old advice, 42% of 65% = 65%, left it in place)
+        expect(scale(shares([42, 18, 65]))).toEqual([])
+        expect(scale(shares([65, 18, 65]))).toHaveLength(1)
+        // 300 at 20% where the others' scale puts it at 173%: more than the row holds, so rescale all
+        const [overflow] = scale(bars([["120", 90], ["80", 85], ["300", 20], ["150", 60]]))
+        expect(overflow.message).toMatch(/"300" is drawn at height 20%, where the other bars put it at 173%\. That's more than its row holds, so size every bar as its value ÷ the largest value × 100% of a row with a set height instead \(300 of 300 is height: 100%\)\.$/)
+        // A fixed bar's size in px
+        const fixed = chart([["48", 96], ["62", 128], ["55", 112], ["84", 40]].map(([value, height], index) => `<div class="flex-1 flex flex-col h-full justify-end"><span>${value}</span><div class="w-full c-primary-bg" style="height: ${height}px"></div><span>Week ${index + 1}</span></div>`).join(""))
+        expect(scale(fixed)[0].message).toMatch(/Draw it at height: 170px, so the bars compare as the numbers do\.$/)
+    })
+
+    it("reads a horizontal chart's h-full fills by their widths, and shadcn's slid Progress fills too", () => {
+        // Each fill: its classes beside h-full and the primary fill, and its style
+        const list = (fills: [classes: string, style: string][], values: string[]) => `<div data-generated-ui><section id="usage" class="c-card-bg p-6"><h2>Usage</h2><div class="flex flex-col gap-3">${values.map((value, index) => `<div><div class="flex justify-between"><span>${["Storage", "Seats", "Projects", "Exports"][index]}</span><span>${value}</span></div><div class="h-1.5 rounded-full c-muted-bg overflow-hidden"><div class="h-full c-primary-bg ${fills[index][0]}" style="${fills[index][1]}"></div></div></div>`).join("")}</div></section></div>`
+        const inline = (widths: number[]): [string, string][] => widths.map((width) => ["", `width: ${width}%`])
+        const slid = (shown: number[]): [string, string][] => shown.map((width) => ["w-full", `transform: translateX(-${100 - width}%)`])
+        // Meters drawn at their values, and a bar list drawn as value ÷ largest: in step, in every way of drawing them
+        expect(scale(list(inline([80, 50, 25]), ["80%", "50%", "25%"]))).toEqual([])
+        expect(scale(list(inline([100, 75, 50, 25]), ["420", "315", "210", "105"]))).toEqual([])
+        expect(scale(list([["w-[80%]", ""], ["w-1/2", ""], ["w-1/4", ""]], ["80%", "50%", "25%"]))).toEqual([])
+        expect(scale(list(slid([80, 50, 25]), ["80%", "50%", "25%"]))).toEqual([])
+        // Out of step, and each named by its width: so the checks above did read the widths
+        expect(scale(list(inline([90, 85, 20, 60]), ["120", "80", "300", "150"]))[0]?.message).toContain('"300" is drawn at width 20%')
+        expect(scale(list([["w-[80%]", ""], ["w-1/2", ""], ["w-3/4", ""]], ["80%", "50%", "25%"]))[0]?.message).toContain('"25%" is drawn at width 75%')
+        expect(scale(list(slid([80, 50, 75]), ["80%", "50%", "25%"]))[0]?.message).toContain('"25%" is drawn at width 75%')
+    })
+
+    it("takes hours, dates and ranges for axis labels, with or without printed values", () => {
+        const hours = ["9am", "11am", "1pm", "3pm", "5pm"]
+        // No printed values: the labels aren't values, so there's nothing to compare
+        expect(scale(bars([["", 40], ["", 80], ["", 100], ["", 70], ["", 50]], hours))).toEqual([])
+        expect(scale(bars([["", 20], ["", 60], ["", 80], ["", 100]], ["1d", "7d", "14d", "30d"]))).toEqual([])
+        expect(scale(bars([["", 20], ["", 60], ["", 80], ["", 100]], ["21 Nov", "28 Nov", "5 Dec", "12 Dec"]))).toEqual([])
+        // Printed values beside them: checked, and a wrong bar is found
+        for (const labels of [hours, ["Dec 1", "Dec 8", "Dec 15", "Dec 22"], ["1 Dec", "8 Dec", "15 Dec", "22 Dec"], ["12/01", "12/08", "12/15", "12/22"]]) {
+            const [issue] = scale(bars([["120", 90], ["80", 85], ["300", 20], ["150", 60]], labels))
+            expect(issue?.message).toContain('"300" is drawn at height 20%')
+        }
+    })
+
+    it("leaves alone what isn't a chart: gridlines, dividers, image boxes, swatches, ranks and steps", () => {
+        const page = (body: string) => `<div data-generated-ui><section id="part" class="c-card-bg p-6">${body}</section></div>`
+        // A y-axis of 1px gridlines, ticks read top to bottom, beside a chart in step
+        const ticks = (labels: string[]) => `<div class="flex flex-col justify-between h-48">${labels.map((label) => `<div class="flex items-center gap-2"><span class="t-small">${label}</span><div class="flex-1 h-px c-muted-bg"></div></div>`).join("")}</div>`
+        expect(scale(page(ticks(["150", "100", "50"]) + bars([["120", 80], ["80", 53], ["150", 100]]).replace(/^<div data-generated-ui><section[^>]*>|<\/section><\/div>$/g, "")))).toEqual([])
+        expect(scale(page(ticks(["$4k", "$3k", "$2k", "$1k"])))).toEqual([])
+        // Add-ons, each row closed by a divider
+        expect(scale(page(["$4", "$18", "$9", "$12"].map((price, index) => `<div class="flex flex-col"><div class="flex justify-between"><span>Add-on ${"ABCD"[index]}</span><span>${price}</span></div><div class="h-px c-muted-bg mt-3"></div></div>`).join("")))).toEqual([])
+        // Offer cards, each with an image box of one height
+        expect(scale(page(`<div class="grid grid-cols-3 gap-4">${["$28", "$34", "$19"].map((price) => `<div class="rounded-xl border c-border"><div class="h-56 bg-cover bg-center c-muted-bg"></div><p>${price}</p></div>`).join("")}</div>`))).toEqual([])
+        // A shade ramp
+        expect(scale(page(`<div class="flex gap-2">${["50", "100", "200", "300", "500"].map((shade) => `<div class="flex-1 flex flex-col"><div class="h-12 c-primary-bg"></div><span>${shade}</span></div>`).join("")}</div>`))).toEqual([])
+        // A ranked list and a stepper: 1, 2, 3, 4 in order
+        expect(scale(page(`<div class="flex flex-col gap-2">${["Pothos", "ZZ plant", "Monstera", "Fern"].map((plant, index) => `<div><div class="flex gap-2"><span>${index + 1}</span><span>${plant}</span></div><div class="h-2 c-muted-bg"><div class="h-2 c-primary-bg" style="width: ${[90, 70, 45, 20][index]}%"></div></div></div>`).join("")}</div>`))).toEqual([])
+        expect(scale(page(`<div class="flex gap-2">${[1, 2, 3, 4].map((step) => `<div class="flex-1 flex flex-col gap-1"><span>${step}</span><div class="h-1 ${step <= 2 ? "c-primary-bg" : "c-muted-bg"}"></div></div>`).join("")}</div>`))).toEqual([])
+    })
+
+    it("leaves tiles alone: a figure with a goal bar on a tile of its own fill, not only a card", () => {
+        const tiles = (surface: string) => `<div data-generated-ui><section id="kpis" class="c-bg p-6"><div class="grid grid-cols-3 gap-4">${[["Orders", "1,280", 64], ["Visitors", "24,500", 80], ["Refunds", "320", 45]].map(([label, value, percent]) => `<div class="${surface} p-4 rounded-lg flex flex-col gap-2"><span>${label}</span><span class="t-body">${value}</span><div class="h-2 c-card-bg rounded-full"><div class="h-2 c-primary-bg rounded-full" style="width: ${percent}%"></div></div></div>`).join("")}</div></section></div>`
+        expect(scale(tiles("c-muted-bg"))).toEqual([])
+        expect(scale(tiles("border c-border"))).toEqual([])
+        // A muted column track holding only its bar is a track, not a tile
+        const tracks = chart([["120", 90], ["80", 85], ["300", 20], ["150", 60]].map(([value, percent], index) => `<div class="flex-1 flex flex-col gap-1"><span>${value}</span><div class="h-40 c-muted-bg rounded flex items-end"><div class="w-full c-primary-bg" style="height: ${percent}%"></div></div><span>${months[index]}</span></div>`).join(""))
+        expect(scale(tracks)[0]?.message).toContain('"300" is drawn at height 20%')
+    })
+
+    it("stays quick with a bar in every row of a long list, its rows closed or never closed", () => {
+        // The same list with and without its bars (a fill with no color is no bar), so what's timed is the
+        // bars' share: the rest of the check takes a second or more on 3,000 rows nested 3,000 deep
+        const row = (index: number, fill: string) => `<div class="flex gap-2"><span>Item ${index}</span><span>${(index % 97) + 1}</span><div class="h-2 c-muted-bg flex-1"><div class="h-2 ${fill}" style="width: ${(index % 97) + 1}%"></div></div>`
+        const list = (fill: string, closed: boolean) => `<div data-generated-ui><section id="list" class="p-6">${Array.from({ length: 3_000 }, (_, index) => `${row(index, fill)}${closed ? "</div>" : ""}`).join("")}</section></div>`
+        const timed = (html: string) => {
+            const started = performance.now()
+            check(html)
+            return performance.now() - started
+        }
+        for (const closed of [true, false]) {
+            const without = timed(list("", closed))
+            const withBars = timed(list("c-primary-bg", closed))
+            // A minute each once, grouping every bar with every other; tens of ms now
+            expect(withBars).toBeLessThan(3 * without + 1_000)
+        }
+    }, 60_000)
 
     it("passes bars in step, the tallest drawn short of the top, and Week labels with digits", () => {
         expect(scale(bars([["50", 35], ["100", 70], ["75", 52.5]]))).toEqual([])

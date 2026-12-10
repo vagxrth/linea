@@ -1,5 +1,6 @@
+import { clearTimeout as stopTimer, setTimeout as startTimer } from "node:timers"
 import { streamText, type LanguageModel, type UserContent } from "ai"
-import { DESIGN_ATTEMPT_TIMEOUT_MS, DESIGN_MAX_ATTEMPTS, DESIGN_MAX_OUTPUT_TOKENS, pageKindFor, DESIGN_RETRY_DELAYS, DESIGN_RETRY_THINKING_BUDGETS, DESIGN_TEMPERATURE, designPrompt, designProviderOptions, type DesignRequest } from "./design-request"
+import { DESIGN_ATTEMPT_MAX_MS, DESIGN_ATTEMPT_TIMEOUT_MS, DESIGN_MAX_ATTEMPTS, DESIGN_MAX_OUTPUT_TOKENS, pageKindFor, DESIGN_RETRY_DELAYS, DESIGN_RETRY_THINKING_BUDGETS, DESIGN_TEMPERATURE, designPrompt, designProviderOptions, type DesignRequest } from "./design-request"
 import { REPLACEMENT_MARK, RESTART_MARK } from "./design-stream"
 import { issueSummary, needsRepair, repairIsBetter, repairProblems, touchedBy, validate, type Issue, type ValidationContext } from "./design-validator"
 import { elementsOf, parseHtml } from "./html-tree"
@@ -14,7 +15,8 @@ import type { OutlineNode } from "./wireframe-outline"
 // repair. Nothing here touches Convex: the routes charge for the design around it
 // (src/lib/generation.ts), once, however many calls it took.
 
-// Thrown when the model stopped before the design was finished
+// Thrown when the model stopped before the design was finished, or was still writing it at the call's
+// time limit (DESIGN_ATTEMPT_MAX_MS: "time-limit")
 export class IncompleteDesignError extends Error {
     constructor(readonly finishReason: string) {
         super(`The model stopped before the design was finished (${finishReason})`)
@@ -22,8 +24,8 @@ export class IncompleteDesignError extends Error {
     }
 }
 
-// Thrown when the model's provider failed the call: an HTTP error, a dropped connection, a call that ran
-// out of time (DESIGN_ATTEMPT_TIMEOUT_MS) or one that produced nothing at all. `retryable` says whether
+// Thrown when the model's provider failed the call: an HTTP error, a dropped connection, a call that went
+// silent for DESIGN_ATTEMPT_TIMEOUT_MS ("timeout") or one that produced nothing at all. `retryable` says whether
 // trying again could help: a 503, 429 or other 5xx, a network error, a timeout or no output can; a 400
 // (an invalid argument) or a safety block can't.
 export class ProviderCallError extends Error {
@@ -85,8 +87,12 @@ export type DesignAttachment = Exclude<UserContent, string>[number]
 
 // One model call, as it finished
 // attempt counts every call for the design: the design, a retry of it, a repair
-// error names what failed a call the provider failed ("http 503", "network", "no output")
-export type AttemptReport = { mode: DesignRequest["mode"]; attempt: number; retry?: boolean; finishReason: string; error?: string; usage?: unknown; ms: number }
+// finishReason is the model's own, or for a call that didn't finish "no-output" (it sent nothing),
+// "partial" (it sent some of the page first) or "error" (its stream broke while being read)
+// error names what failed a call that didn't finish ("http 503", "network", "timeout", "time-limit")
+// streamed counts the characters a call that didn't finish had sent, so a silent hang and a stall
+// partway through read apart
+export type AttemptReport = { mode: DesignRequest["mode"]; attempt: number; retry?: boolean; finishReason: string; error?: string; streamed?: number; usage?: unknown; ms: number }
 
 // What the check found, and what came of the repair: not checked (the check threw on the first
 // design), not needed (no errors and no repairable warnings), not sent (the client can't take a
@@ -117,8 +123,10 @@ export type GenerateDesignOptions = {
     // The waits before retries, ms (tests pass zeros): the design's retries take them in order, then the
     // repair's retry the next one left; past the end, the last repeats
     retryDelays?: readonly number[]
-    // How long one call may run before it's aborted and counted as a failed call, ms (tests pass a few)
+    // How long one call may go with nothing new before it's aborted and counted as a failed call, and
+    // how long it may run in all before it's cut and tried with less thinking, ms (tests pass a few)
     attemptTimeoutMs?: number
+    attemptMaxMs?: number
     // Added to a wait before retrying a provider error, ms, so failed calls don't all come back at once
     retryJitter?: () => number
     // Asked before each extra call (a retry or a repair): the eval says no once its cap is reached
@@ -138,6 +146,10 @@ const nodeIds = (nodes: OutlineNode[]): string[] => nodes.flatMap((node) => [nod
 // The words written on the wireframe, as the user wrote them
 const copyText = (nodes: OutlineNode[]): string[] => nodes.flatMap((node) => [...(node.text ? [node.text] : []), ...copyText(node.children ?? [])])
 
+// The wireframe's component names with a figure in them ("Price $28" on a card): the numbers the user
+// gave, though the names themselves never appear on the page
+const figureLabels = (nodes: OutlineNode[]): string[] => nodes.flatMap((node) => [...(node.label && /\d/.test(node.label) ? [node.label] : []), ...figureLabels(node.children ?? [])])
+
 // A request that asks for a color, which may be one the contract doesn't have
 const ASKS_FOR_COLOR = /#[0-9a-f]{3,8}\b|\b(?:rgb|hsl|oklch)a?\(|\b(?:colou?rs?|tints?|shades?|hues?|palette|darker|lighter|brighter|pastel|red|orange|amber|yellow|lime|green|emerald|teal|cyan|blue|indigo|violet|purple|fuchsia|pink|rose|brown|beige|cream|ivory|gold|golden|silver|gr[ae]y|black|white|navy|maroon|olive|sage|mint|coral|salmon|peach|lavender|lilac|mauve|tan|khaki|charcoal|slate|sand|terracotta|burgundy|turquoise|aqua|magenta|crimson|scarlet|ochre|mustard|plum|jade)\b/i
 
@@ -150,6 +162,7 @@ export const validationContextFor = (design: DesignRequest): ValidationContext =
             return {
                 mode: "initial",
                 suppliedText: [...(design.outline ? copyText(design.outline.nodes) : []), ...(design.legacyOutline ? [design.legacyOutline] : [])].join("\n"),
+                ...(design.outline && figureLabels(design.outline.nodes).length ? { suppliedFigures: figureLabels(design.outline.nodes).join("\n") } : {}),
                 width: frameWidth(design.outline),
                 ...(design.outline ? { outlineNodes: nodeIds(design.outline.nodes) } : {}),
                 pageKind: pageKindFor(design) ?? undefined,
@@ -179,10 +192,29 @@ const callModel = (options: GenerateDesignOptions, request: DesignRequest, attac
     const { system, text } = designPrompt(request)
     // The provider's error, when the SDK reports one
     let failure: unknown
-    // The call's own deadline, apart from the user's signal: a call that runs out of time is tried
-    // again, while one the user stopped isn't. AbortSignal.timeout, not a setTimeout, so nothing that
-    // speeds up a test's waits can fire it early.
-    const deadline = AbortSignal.timeout(options.attemptTimeoutMs ?? DESIGN_ATTEMPT_TIMEOUT_MS)
+    // The call's own deadlines, apart from the user's signal: one that goes silent is tried again as it
+    // was, one still streaming at its time limit is tried again with less thinking, and one the user
+    // stopped isn't tried again. Timers from node:timers, which a test's stand-in for the global
+    // setTimeout (one that skips the waits between retries) doesn't reach, so it can't fire them early.
+    const deadline = new AbortController()
+    let ranOut: "silent" | "time-limit" | null = null
+    const cut = (why: "silent" | "time-limit") => () => {
+        if (deadline.signal.aborted) return
+        ranOut = why
+        deadline.abort(new DOMException(why === "silent" ? "The call went silent" : "The call reached its time limit", "TimeoutError"))
+    }
+    const silence = startTimer(cut("silent"), options.attemptTimeoutMs ?? DESIGN_ATTEMPT_TIMEOUT_MS)
+    const limit = startTimer(cut("time-limit"), options.attemptMaxMs ?? DESIGN_ATTEMPT_MAX_MS)
+    silence.unref()
+    limit.unref()
+    let ended = false
+    const stopTimers = () => {
+        ended = true
+        stopTimer(silence)
+        stopTimer(limit)
+    }
+    // The characters of the page the call has sent
+    let streamed = 0
     const result = streamText({
         model: options.model,
         system,
@@ -190,7 +222,13 @@ const callModel = (options: GenerateDesignOptions, request: DesignRequest, attac
         temperature: DESIGN_TEMPERATURE,
         maxOutputTokens: DESIGN_MAX_OUTPUT_TOKENS,
         providerOptions: designProviderOptions(thinkingBudget),
-        abortSignal: options.abortSignal ? AbortSignal.any([options.abortSignal, deadline]) : deadline,
+        abortSignal: options.abortSignal ? AbortSignal.any([options.abortSignal, deadline.signal]) : deadline.signal,
+        // Each chunk from the model, as it arrives (the SDK reads the stream at the provider's pace, not
+        // the client's), puts off the silence deadline
+        onChunk: ({ chunk }) => {
+            if (!ended) silence.refresh()
+            if (chunk.type === "text-delta") streamed += chunk.text.length
+        },
         // The SDK reports a provider's error here and ends the stream; it's kept to tell whether it's
         // worth another try
         onError: (event) => {
@@ -199,34 +237,41 @@ const callModel = (options: GenerateDesignOptions, request: DesignRequest, attac
         },
         maxRetries: options.maxRetries ?? 0,
     })
-    // Every call leaves one line, how it finished and the tokens it took
+    // Every call leaves one line, how it finished and the tokens it took; one that didn't finish, how much
+    // of the page it had sent
     let reported = false
     const report = (finishReason: string, usage?: unknown, error?: string) => {
         if (reported) return
         reported = true
-        const line: AttemptReport = { mode: request.mode, attempt, ...(retry ? { retry } : {}), finishReason, ...(error ? { error } : {}), ...(usage ? { usage } : {}), ms: Date.now() - startedAt }
+        const line: AttemptReport = { mode: request.mode, attempt, ...(retry ? { retry } : {}), finishReason, ...(error ? { error } : {}), ...(error && streamed ? { streamed } : {}), ...(usage ? { usage } : {}), ms: Date.now() - startedAt }
         console.info(`[design] ${JSON.stringify(line)}`)
         options.onAttempt?.(line)
     }
-    // What failed the call. Aborted, the SDK ends the stream quietly and reports no output, so a call
-    // that ran out of time is told apart here, as a failure worth another try like a dropped connection.
-    const classify = (error: unknown) =>
-        deadline.aborted && !options.abortSignal?.aborted ? new ProviderCallError('timeout', true, undefined, { cause: deadline.reason }) : classifyProviderError(error)
+    // What ended a call that didn't finish. Aborted, the SDK ends the stream quietly and reports no
+    // output, so the call's own deadlines are told apart here: gone silent, a failure worth another try
+    // like a dropped connection; at its time limit, a design that stopped early, tried with less thinking.
+    const classify = (error: unknown): ProviderCallError | IncompleteDesignError => {
+        if (options.abortSignal?.aborted || !ranOut) return classifyProviderError(error)
+        return ranOut === "silent" ? new ProviderCallError("timeout", true, undefined, { cause: deadline.signal.reason }) : new IncompleteDesignError("time-limit")
+    }
+    const reasonOf = (error: ProviderCallError | IncompleteDesignError) => (error instanceof ProviderCallError ? error.reason : error.finishReason)
     const finished = (async () => {
         let finishReason: string
         try {
             finishReason = await result.finishReason
         } catch (error) {
-            // No output at all: the provider failed the call (a 503, a refused key), sent nothing, or ran
-            // out of time
+            // It never finished: the provider failed the call (a 503, a refused key), or it went silent or
+            // reached its time limit, before it sent anything or partway through
             const failed = classify(failure ?? error)
-            report('no-output', undefined, failed.reason)
+            report(streamed ? 'partial' : 'no-output', undefined, reasonOf(failed))
             throw failed
+        } finally {
+            stopTimers()
         }
         if (failure && finishReason !== 'stop') {
             // Failed partway through: an error event in the stream
             const failed = classify(failure)
-            report(finishReason, await result.totalUsage.catch(() => undefined), failed.reason)
+            report(finishReason, await result.totalUsage.catch(() => undefined), reasonOf(failed))
             throw failed
         }
         report(finishReason, await result.totalUsage.catch(() => undefined))
@@ -238,8 +283,9 @@ const callModel = (options: GenerateDesignOptions, request: DesignRequest, attac
     // An error thrown while reading the stream (a dropped body: undici's TypeError "terminated"), as a
     // provider failure that's logged and can be retried
     const fail = (error: unknown) => {
+        stopTimers()
         const failed = classify(failure ?? error)
-        report('error', undefined, failed.reason)
+        report('error', undefined, reasonOf(failed))
         return failed
     }
     return { chunks: resolveDesignImages(result.textStream, request.manifest, placeholderColors), finished, fail }
@@ -364,9 +410,10 @@ export async function* generateDesign(options: GenerateDesignOptions): AsyncGene
         const delay = nextDelay()
         return Math.max(delay + (delay > 0 ? jitter() : 0), error.retryAfterMs ?? 0)
     }
-    // Two kinds of retry share the three attempts: a design that stopped early is tried with less
-    // thinking (4,096, then 1,024, then 0); a call the provider failed or that ran out of time is tried as
-    // it was. A safety block (content-filter) or a 400 isn't tried again.
+    // Two kinds of retry share the three attempts: a design that stopped early, or was still streaming at
+    // the call's time limit, is tried with less thinking (4,096, then 1,024, then 0); a call the provider
+    // failed or that went silent is tried as it was. A safety block (content-filter) or a 400 isn't tried
+    // again.
     let thinking = 0
     for (let tries = 1; ; tries++) {
         sent = 0

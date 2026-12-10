@@ -281,7 +281,7 @@ describe("the check, and its one repair", () => {
         expect(streamText).toHaveBeenCalledTimes(2)
         expect(ConsumeCreditsQuery).toHaveBeenCalledTimes(1)
         const repairText = ((vi.mocked(streamText).mock.calls[1][0].messages![0].content) as { text: string }[])[0].text
-        expect(repairText).toContain("- Color #E4E4E7 isn't in the design contract: border-zinc-200. Use the contract's colors instead: here --c-border (c-border in place of border-zinc-200), declared on [data-generated-ui].")
+        expect(repairText).toContain("- Color #E4E4E7 isn't in the design contract: border-zinc-200. Use the contract's colors instead: here --c-border (c-border in place of border-zinc-200).")
         expect(checkLine()).toBe('[design-check] {"mode":"initial","errors":0,"warnings":1,"repairable":1,"kinds":{},"after":{"errors":0,"warnings":0,"kinds":{}},"repair":"kept"}')
     })
 

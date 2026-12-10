@@ -1,8 +1,8 @@
 import { BANNED_COPY_WORDS } from "../prompts/design"
 import { COLOR_ROLES, CONTRAST_PAIRS, LARGE_TEXT_CONTRAST, NORMAL_TEXT_CONTRAST, contrastRatio, type ColorRole, type DesignContract } from "./design-contract"
-import { colorsIn, tailwindColor, toHex, type Rgba } from "./design-colors"
+import { colorsIn, over, parseColor, tailwindColor, toHex, type Rgba } from "./design-colors"
 import { computeStyles, drawnColors, parseDeclarations, parseStylesheet, splitOutside, utility, type ComputedStyle } from "./design-styles"
-import { clipText, describeElement, elementChildren, elementsOf, isWithin, nearestLandmark, ownText, parseHtml, textContent, ROOT, type HtmlElement } from "./html-tree"
+import { clipText, describeElement, elementChildren, elementsOf, isWithin, nearestLandmark, ownText, parseHtml, textContent, ROOT, type HtmlElement, type HtmlNode } from "./html-tree"
 
 // Checks a finished design for what a reader would call broken, without judging taste: text that
 // can't be read, colors from outside the design contract, copy the copy policy rules out, made-up
@@ -35,6 +35,9 @@ export type ValidationContext = {
     mode?: "initial" | "refine" | "workflow"
     // Words the user supplied (the wireframe's copy, their request): the copy rules don't overrule them
     suppliedText?: string
+    // Figures in the wireframe's component names ("Price $28" on a card): numbers the request gave, for
+    // the proof and price checks, but not copy, so the copy, name and placeholder checks don't read them
+    suppliedFigures?: string
     // The page this one was made from: a refine's current page, a workflow page's main page. A problem
     // it already had is a warning here, not an error, since a change shouldn't fix what nobody asked about.
     previousHtml?: string
@@ -232,13 +235,16 @@ const isStateClass = (name: string) =>
 const NEUTRAL_LINE = /^(?:border(?:-[xytrblse])?|divide)-(?:gray|zinc|neutral|slate|stone)-\d{2,3}(?:\/.+)?$/
 const isNeutralLine = (name: string) => NEUTRAL_LINE.test((splitOutside(name, ":").pop() ?? "").replace(/^!|!$/g, ""))
 
-// The class to write in place of a line color's: a plain border color is c-border, which needs no
-// variable and wins over Tailwind's layer; anything a .c-* class can't do (a variant, a divider's
-// children, an opacity, a !) keeps its form with the contract's variable for its color:
-// after:border-gray-300 is after:border-[var(--c-border)], md:divide-slate-200/60 is
-// md:divide-[var(--c-border)]/60
+// The class to write in place of a line color's. A plain border color is c-border, which needs no
+// variable and wins over Tailwind's layer, unless its element also has a border color for a state or a
+// screen size, which c-border would beat: there it stays in the layer as border-[var(--c-border)].
+// Anything a .c-* class can't do (a variant, a divider's children, an opacity, a !) keeps its form with
+// the contract's variable for its color, and a variant on the element's own border beside a c-border
+// takes the ! to win over it: after:border-gray-300 is after:border-[var(--c-border)],
+// md:divide-slate-200/60 is md:divide-[var(--c-border)]/60, md:border-gray-200 beside c-border is
+// md:!border-[var(--c-border)]
 const LINE_PREFIXES = ["border-x", "border-y", "border-t", "border-r", "border-b", "border-l", "border-s", "border-e", "border", "divide", "outline", "ring"]
-const lineReplacement = (name: string) => {
+const lineReplacement = (name: string, inLayer = false, besideContract = false) => {
     const parts = splitOutside(name, ":")
     const base = parts.pop() ?? ""
     const core = base.replace(/^!|!$/g, "")
@@ -246,21 +252,46 @@ const lineReplacement = (name: string) => {
         const color = core.startsWith(`${prefix}-`) ? core.slice(prefix.length + 1) : null
         if (!color || !tailwindColor(color)) continue
         const [, opacity] = splitOutside(color, "/")
-        if (parts.length === 0 && core === base && !opacity && prefix.startsWith("border")) return "c-border"
-        return [...parts, `${base.startsWith("!") ? "!" : ""}${prefix}-[var(--c-border)]${opacity ? `/${opacity}` : ""}${base.endsWith("!") ? "!" : ""}`].join(":")
+        const border = prefix.startsWith("border")
+        if (parts.length === 0 && core === base && !opacity && border && !inLayer) return "c-border"
+        const important = core !== base || (border && besideContract && parts.length > 0 && !parts.some((variant) => PSEUDO_ELEMENT.test(variant)))
+        return [...parts, `${important ? "!" : ""}${prefix}-[var(--c-border)]${opacity ? `/${opacity}` : ""}`].join(":")
     }
     return null
+}
+
+// A border color for a state or a screen size on the element's own border, without the !
+// (focus:border-[var(--c-primary)], md:border-gray-200): a c-border on the same element wins over it
+const isVariantBorder = (name: string) => {
+    const parts = splitOutside(name, ":")
+    const base = parts.pop() ?? ""
+    const value = /^border(?:-[xytrblse])?-(.+)$/.exec(base)?.[1]
+    if (parts.length === 0 || !value || /^!|!$/.test(base) || parts.some((variant) => PSEUDO_ELEMENT.test(variant))) return false
+    return Boolean(tailwindColor(value)) || /^\[(?:color:)?(?:var\(--|#|rgba?\(|hsla?\(|oklch\()/.test(value)
+}
+
+// The --c-* variables a page's <style> declares
+const declaredVariables = (page: Page) => new Set(page.sheet.written.map((declaration) => declaration.property).filter((property) => property.startsWith("--c-")))
+
+// What a fix that uses the contract's variables says about declaring them: one the page doesn't declare
+// paints nothing, so the fix adds it, with the contract's color
+const declarationNote = (use: string, declared: Set<string>, contract: DesignContract) => {
+    const variables = [...new Set([...use.matchAll(/var\((--c-[a-z-]+)\)/g)].map(([, variable]) => variable))]
+    const missing = variables.filter((variable) => !declared.has(variable))
+    const colors = contract.colors as Record<string, string>
+    if (missing.length > 0) return `, and add [data-generated-ui] { ${missing.map((variable) => `${variable}: ${(colors[roleOfVariable(variable)] ?? "<the contract's color>").toUpperCase()}`).join("; ")} } to the <style> block, since the page doesn't declare ${missing.length === 1 ? "it" : "them"}`
+    return variables.length > 0 ? ", declared on [data-generated-ui]" : ""
 }
 
 // The contract variable to use for an off-palette color: --c-border for a line, with the class to
 // write in place of each one, otherwise the contract color nearest to it
 const kebab = (role: string) => role.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)
 const LINE_PLACE = /(^|[\s:!])(border|divide|outline|ring)(-|\b)|\{ (border|outline|column-rule)/
-const contractVariableFor = (hex: string, places: string[], contract: DesignContract) => {
+const contractVariableFor = (hex: string, places: string[], contract: DesignContract, inLayer = new Set<string>(), besideContract = new Set<string>()) => {
     if (places.every((place) => LINE_PLACE.test(place))) {
         const swaps = places.flatMap((place) => {
             const name = place.replace(/ \(Linea's own theme color\)$/, "")
-            const swap = lineReplacement(name)
+            const swap = lineReplacement(name, inLayer.has(name), besideContract.has(name))
             return swap ? [`${swap} in place of ${name}`] : []
         })
         return { variable: "--c-border", use: swaps.length ? swaps.slice(0, 3).join(", ") : "border-color: var(--c-border)" }
@@ -277,6 +308,11 @@ const contractVariableFor = (hex: string, places: string[], contract: DesignCont
 
 const colorIssues = (page: Page, contract: DesignContract, context: ValidationContext): Issue[] => {
     const palette = new Set(Object.values(contract.colors).map((hex) => hex.toUpperCase()))
+    const declared = declaredVariables(page)
+    // Class names whose swap stays in the layer (on an element with a variant border color), and those
+    // on an element that has c-border (a variant swap there takes the !)
+    const inLayer = new Set<string>()
+    const besideContract = new Set<string>()
     // Each color's places, whether every one is minor (a state the frame never shows, or a neutral
     // hairline), and whether one is a hairline that shows
     const found = new Map<string, { spots: Map<string, number>; allMinor: boolean; hairline: boolean }>()
@@ -302,7 +338,11 @@ const colorIssues = (page: Page, contract: DesignContract, context: ValidationCo
             if (!PAINTS.test(declaration.property)) continue
             for (const { color } of colorsIn(declaration.value)) add(color, `style="${declaration.property}: …" on ${describeElement(node)}`, false)
         }
+        const variantBorder = node.classes.some(isVariantBorder)
+        const contractBorder = node.classes.includes("c-border")
         for (const name of node.classes) {
+            if (variantBorder) inLayer.add(name)
+            if (contractBorder) besideContract.add(name)
             for (const painted of utility(name, page.width).colors) add(painted.color, painted.theme ? `${name} (Linea's own theme color)` : name, isStateClass(name) || isNeutralLine(name), isNeutralLine(name) && !isStateClass(name))
         }
     }
@@ -316,14 +356,14 @@ const colorIssues = (page: Page, contract: DesignContract, context: ValidationCo
         // A gray hairline that shows is still sent to the repair, which writes the swap its message names
         // for each place: so only when every place is a line
         const repairable = allMinor && hairline && !requested && [...spots.keys()].every((place) => LINE_PLACE.test(place))
-        const instead = contractVariableFor(hex, [...spots.keys()], contract)
+        const instead = contractVariableFor(hex, [...spots.keys()], contract, inLayer, besideContract)
         return {
             kind: "color",
             severity: warning ? "warning" : "error",
             ...(repairable ? { repairable } : {}),
             key: `color|${hex}`,
             count,
-            message: `Color ${hex} isn't in the design contract: ${list.join(", ")}${spots.size > 3 ? ` and ${spots.size - 3} more` : ""}. Use the contract's colors instead: here ${instead.variable} (${instead.use}), declared on [data-generated-ui].`,
+            message: `Color ${hex} isn't in the design contract: ${list.join(", ")}${spots.size > 3 ? ` and ${spots.size - 3} more` : ""}. Use the contract's colors instead: here ${instead.variable} (${instead.use})${declarationNote(instead.use, declared, contract)}.`,
         } satisfies Issue
     })
 }
@@ -851,15 +891,49 @@ const controlIssues = (page: Page, contract: DesignContract): Issue[] => {
 // The least contrast an "off" switch track needs against the card it sits on to read as a control
 export const MIN_TRACK_CONTRAST = 1.4
 
-// A switch's track: what role="switch" draws, or the element that turns on with peer-checked:
-const isTrack = (node: HtmlElement) => node.attributes.get("role") === "switch" || node.classes.some((name) => /(^|:)peer-checked:!?(bg-|c-)/.test(name))
+// A box's width and height in px from its size classes (w-11, h-6, size-5, w-[44px]), each null when no
+// plain class sets it
+const boxSize = (node: HtmlElement) => {
+    const size: { width: number | null; height: number | null } = { width: null, height: null }
+    for (const name of node.classes) {
+        const [, prefix, value] = /^(w|h|size)-(.+)$/.exec(name.replace(/^!|!$/g, "")) ?? []
+        if (!prefix || name.includes(":")) continue
+        const arbitrary = /^\[([\d.]+)(px|rem)\]$/.exec(value)
+        const px = /^\d+(\.\d+)?$/.test(value) ? Number(value) * 4 : arbitrary ? parseFloat(arbitrary[1]) * (arbitrary[2] === "rem" ? 16 : 1) : null
+        if (px === null) continue
+        if (prefix !== "h") size.width = px
+        if (prefix !== "w") size.height = px
+    }
+    return size
+}
+
+// The checkbox or radio a peer-checked: class reads: the nearest earlier sibling marked peer
+const peerOf = (node: HtmlElement) => {
+    const siblings = node.parent ? elementChildren(node.parent) : []
+    for (let index = siblings.indexOf(node) - 1; index >= 0; index--) if (siblings[index].classes.includes("peer")) return siblings[index]
+    return null
+}
+
+// A switch's track: what role="switch" draws, or a box that turns on with peer-checked: from a checkbox,
+// with no text of its own, and wider than it's tall when its size is set. A radio's card, a segmented
+// control's label or a filter chip turns on the same way, and a custom checkbox or radio dot is as tall
+// as it's wide: none of them is a switch, and its off state painted dark would read as on.
+const isTrack = (node: HtmlElement, page: Page) => {
+    if (node.attributes.get("role") === "switch") return true
+    if (!node.classes.some((name) => /(^|:)peer-checked:!?(bg-|c-)/.test(name))) return false
+    if (/^radio$/i.test(peerOf(node)?.attributes.get("type") ?? "")) return false
+    if (elementsOf(node).some((inner) => ownText(inner) && !page.styles.get(inner)?.hidden)) return false
+    const { width, height } = boxSize(node)
+    return width === null || height === null || width > height
+}
 
 // A track with its own border that shows on the card: a 1px line is enough to show where the switch is,
-// if it's as far from the card as a track would have to be
-const bordered = (node: HtmlElement, style: ComputedStyle, surface: string) => {
+// if, drawn over the card, it's as far from it as a track would have to be (border-transparent or
+// border-black/5 doesn't set it apart)
+const bordered = (node: HtmlElement, style: ComputedStyle, below: Rgba) => {
     const width = node.classes.some((name) => /^!?border(-[248])?!?$/.test(name)) || parseFloat(style.values.get("border-width") ?? style.values.get("border-top-width") ?? "0") > 0
     const color = colorsIn(style.values.get("border-color") ?? style.values.get("border-top-color") ?? "")[0]?.color
-    return width && Boolean(color) && contrastRatio(toHex(color!), surface) >= MIN_TRACK_CONTRAST
+    return width && Boolean(color) && contrastRatio(toHex(over(color!, below)), toHex(below)) >= MIN_TRACK_CONTRAST
 }
 
 // Contract colors to draw an off track in, in order of preference: neutrals first, the muted text color
@@ -867,48 +941,68 @@ const bordered = (node: HtmlElement, style: ComputedStyle, surface: string) => {
 // would read as on)
 const TRACK_ROLES = ["border", "input", "mutedForeground", "secondary"] as const
 
-// The class that paints an element's own background, to name the one a fix replaces: its .c-* fill, or
-// a bg- utility that isn't for a state
-const fillClass = (node: HtmlElement) =>
-    node.classes.find((name) => /^c-(?:.+-)?bg$/.test(name)) ?? node.classes.find((name) => !isStateClass(name) && /^!?bg-/.test(splitOutside(name, ":").pop() ?? ""))
+// The contract role each .c-* fill class paints
+const FILL_ROLE: Record<string, ColorRole> = { ...Object.fromEntries(Object.entries(BACKGROUND_CLASS).map(([role, name]) => [name, role as ColorRole])), "c-input-bg": "input" }
+
+// The class that paints a track's fill as it's drawn, for a fix to replace: its .c-* fill or a bg-
+// utility that isn't for a state, found by the color it paints. "none" when the track has no fill of
+// its own (a class added paints it); null when the fill comes from the page's own CSS or an inline
+// style, which a class beside it can't win over.
+const fillOf = (node: HtmlElement, page: Page, contract: DesignContract, below: Rgba, drawn: string): string | null => {
+    const style = page.styles.get(node)!
+    const variable = (name: string) => style.variables.get(name) ?? null
+    for (const name of node.classes) {
+        const role = FILL_ROLE[name]
+        const painted = role ? parseColor(contract.colors[role]) : isStateClass(name) ? null : (() => {
+            const found = utility(name, page.width, variable)
+            return found.applies ? found.colors.find((entry) => entry.property === "background-color")?.color ?? null : null
+        })()
+        if (painted && toHex(over(painted, below)) === drawn) return name
+    }
+    const own = parseColor(style.values.get("background-color") ?? "transparent")
+    return !own || own.a === 0 ? "none" : null
+}
 
 // An "off" track the same tone as its card (c-muted-bg on a near-white card) doesn't show where the
 // switch is. Read from the contract's colors as declared: the track's own background, unless a border
 // already sets it apart. A warning, but one the repair is sent for: its fix is a class swap in place.
 const trackIssues = (page: Page, contract: DesignContract): Issue[] => {
-    const faint: { node: HtmlElement; ratio: number; track: string; surface: string }[] = []
+    const faint: { node: HtmlElement; ratio: number; track: string; surface: string; below: Rgba }[] = []
     for (const node of page.all) {
-        if (!isTrack(node) || node.attributes.get("aria-checked") === "true") continue
+        if (!isTrack(node, page) || node.attributes.get("aria-checked") === "true") continue
         const style = page.styles.get(node)!
         const below = node.parent ? page.styles.get(node.parent)?.surface : null
         if (style.hidden || !style.surface || !below) continue
         const [track, surface] = [toHex(style.surface), toHex(below)]
-        if (bordered(node, style, surface)) continue
+        if (bordered(node, style, below)) continue
         const ratio = contrastRatio(track, surface)
-        if (ratio < MIN_TRACK_CONTRAST) faint.push({ node, ratio, track, surface })
+        if (ratio < MIN_TRACK_CONTRAST) faint.push({ node, ratio, track, surface, below })
     }
     if (faint.length === 0) return []
     const [first] = faint
     const against = (hex: string) => contrastRatio(hex, first.surface)
     // The first contract color that shows on this card, written in place of the track's own fill: a
-    // .c-* fill left beside it would win over it
+    // .c-* fill left beside it would win over it. A fill from the page's own CSS or an inline style is
+    // changed where it's set.
     const role = TRACK_ROLES.find((name) => against(contract.colors[name].toUpperCase()) >= MIN_TRACK_CONTRAST)
-    const fill = fillClass(first.node)
-    const darker = role
-        ? `bg-[var(--c-${kebab(role)})] (${contract.colors[role].toUpperCase()}, ${against(contract.colors[role].toUpperCase()).toFixed(2)}:1, with --c-${kebab(role)} declared on [data-generated-ui])${fill ? ` in place of its ${fill}${fill.startsWith("c-") ? ", which would win over it" : ""}` : ""}`
-        : "a darker contract color"
+    const fill = fillOf(first.node, page, contract, first.below, first.track)
+    const color = role ? `(${contract.colors[role].toUpperCase()}, ${against(contract.colors[role].toUpperCase()).toFixed(2)}:1)` : ""
+    const swap = role ? `bg-[var(--c-${kebab(role)})]` : ""
+    const darker = !role ? "a darker contract color"
+        : fill === null ? `var(--c-${kebab(role)}) ${color}: its fill comes from the page's own CSS or an inline style, so change it there, since a class beside it would lose${declarationNote(swap, declaredVariables(page), contract)}`
+            : `${swap} ${color}${fill === "none" ? "" : ` in place of its ${fill}${fill.startsWith("c-") ? ", which would win over it" : ""}`}${declarationNote(swap, declaredVariables(page), contract)}`
     // A 1px border does as well, when the contract's border color shows on the card
     const border = contract.colors.border.toUpperCase()
-    const outline = against(border) >= MIN_TRACK_CONTRAST ? `, or keep its fill and give it a 1px border: border c-border (${border}, ${against(border).toFixed(2)}:1)` : ""
+    const outline = against(border) >= MIN_TRACK_CONTRAST ? ` Or keep its fill and give it a 1px border: border c-border (${border}, ${against(border).toFixed(2)}:1).` : ""
     return [{
         kind: "switch-track",
         severity: "warning",
-        // Sent to the repair when the contract has a color that would do: there's a fix to name
-        ...(role || outline ? { repairable: true } : {}),
+        // Sent to the repair when there's a fix to make in place: a class in place of its fill, or a border
+        ...((role && fill !== null) || outline ? { repairable: true } : {}),
         key: `switch-track|${first.track}|${first.surface}`,
         count: faint.length,
         regions: regionsOf(faint.map(({ node }) => node)),
-        message: `${faint.length} switch track${faint.length === 1 ? "" : "s"} (in ${[...new Set(faint.map(({ node }) => nearestLandmark(node) ?? describeElement(node)))].slice(0, 3).join(", ")}) ${first.ratio.toFixed(2)}:1 against the card when off (${first.track} on ${first.surface}), under ${MIN_TRACK_CONTRAST}:1, so the switch barely shows. Draw the off track in ${darker}${outline}.`,
+        message: `${faint.length} switch track${faint.length === 1 ? "" : "s"} (in ${[...new Set(faint.map(({ node }) => nearestLandmark(node) ?? describeElement(node)))].slice(0, 3).join(", ")}) ${first.ratio.toFixed(2)}:1 against the card when off (${first.track} on ${first.surface}), under ${MIN_TRACK_CONTRAST}:1, so the switch barely shows. Draw the off track in ${darker}.${outline}`,
     }]
 }
 
@@ -966,7 +1060,7 @@ const proofBands = (page: Page) => {
 const proofIssues = (page: Page, context: ValidationContext): Issue[] => {
     if (context.pageKind !== "landing") return []
     const bands = proofBands(page)
-    const supplied = new Set([...(context.suppliedText ?? "").matchAll(NUMBERS)].map(([found]) => numberKey(found)))
+    const supplied = new Set([...[context.suppliedText ?? "", context.suppliedFigures ?? ""].join("\n").matchAll(NUMBERS)].map(([found]) => numberKey(found)))
     const invented = new Map<string, HtmlElement>()
     for (const band of bands) {
         for (const node of elementsOf(band)) {
@@ -990,25 +1084,69 @@ const proofIssues = (page: Page, context: ValidationContext): Issue[] => {
 
 // --- Prices the request never gave ------------------------------------------------------------------
 
-// Money as written: a symbol before the amount ($28, € 9.50, £1,200, $2k) or a code after it (45 USD)
-const MONEY = /[$€£¥₹]\s?\d[\d,]*(?:\.\d+)?(?:\s?[kmb](?![a-z]))?|\b\d[\d,]*(?:\.\d+)?\s?(?:USD|EUR|GBP|JPY|INR)\b/gi
+// An amount as written, its separators either way: 28, 1,234.50, 1.234,50, 28,00
+const AMOUNT = String.raw`\d(?:[\d.,]*\d)?`
+// Money as written: a symbol or a code before the amount ($28, € 9.50, £1,200, $2k, USD 45, Rs. 499) or
+// after it (28 €, 45 USD). An amount after which a symbol may come is read from its first digit only, so
+// a long run of digits and commas is tried once, not once per comma.
+const MONEY = new RegExp(String.raw`(?:[$€£¥₹]|\b(?:USD|EUR|GBP|JPY|INR|Rs\.?)\s?)\s?${AMOUNT}(?:\s?[kmb](?![a-z]))?|(?<![\d.,])${AMOUNT}\s?(?:[€£¥₹]|(?:USD|EUR|GBP|JPY|INR)\b)`, "gi")
+const AMOUNTS = new RegExp(String.raw`${AMOUNT}(?:\s?[kmb](?![a-z]))?`, "gi")
+const AMOUNT_IN = new RegExp(String.raw`(${AMOUNT})\s?([kmb](?![a-z]))?`, "i")
 const SCALES: Record<string, number> = { k: 1e3, m: 1e6, b: 1e9 }
-// The amount a figure stands for, whatever its symbol or form: $28, 28 and $28.00 are all 28, $2k is 2000
+// The amount a figure stands for, whatever its symbol or form: $28, 28, $28.00 and €28,00 are all 28,
+// $2k is 2,000, and 1,234 and 1.234 are 1,234 (one kind of separator, before groups of three)
 const amountOf = (figure: string) => {
-    const [, digits, scale] = /(\d[\d,]*(?:\.\d+)?)\s?([kmb](?![a-z]))?/i.exec(figure) ?? []
-    return digits === undefined ? null : Math.round(parseFloat(digits.replace(/,/g, "")) * (SCALES[(scale ?? "").toLowerCase()] ?? 1) * 100) / 100
+    const [, run, scale] = AMOUNT_IN.exec(figure) ?? []
+    if (run === undefined) return null
+    const groups = run.split(/[.,]/)
+    const thousands = new Set(run.replace(/\d/g, "")).size === 1 && groups.slice(1).every((group) => group.length === 3) && !/^0/.test(groups[0])
+    const at = Math.max(run.lastIndexOf(","), run.lastIndexOf("."))
+    const value = thousands || at === -1 ? Number(run.replace(/[.,]/g, "")) : Number(`${run.slice(0, at).replace(/[.,]/g, "")}.${run.slice(at + 1)}`)
+    return Number.isFinite(value) ? Math.round(value * (SCALES[(scale ?? "").toLowerCase()] ?? 1) * 100) / 100 : null
 }
-// The amounts the request gives, written any way ("28", "$28", "€28/mo"); "free" gives 0
+// The amounts the request gives, written any way ("28", "$28", "€28,00/mo"); a "free" plan gives 0, a
+// "gluten-free" loaf doesn't
 const suppliedAmounts = (text: string) => {
-    const amounts = new Set([...text.matchAll(/\d[\d,]*(?:\.\d+)?(?:\s?[kmb](?![a-z]))?/gi)].map(([found]) => amountOf(found)))
-    if (/\bfree\b/i.test(text)) amounts.add(0)
+    const amounts = new Set([...text.matchAll(AMOUNTS)].map(([found]) => amountOf(found)))
+    if (/(?<![\w-])free\b/i.test(text)) amounts.add(0)
     return amounts
 }
 
-// What makes a figure a price on a page that isn't a landing: a period beside it, a lead before it, or
-// plan words on the card around it
-const PERIOD = /\/\s?(?:mo|month|yr|year|wk|week)\b|\bper (?:month|year|week|user|seat)\b|\ba (?:month|year)\b|\bbilled\b|\b(?:monthly|annually|yearly)\b/i
-const PRICE_LEAD = /\b(?:from|starting at|starts at|only|just)\s*$/i
+// Elements that sit inside a line of text: a price split across them ($<span>28</span>/mo) is read as
+// the line it makes
+const PHRASING = new Set(["a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "del", "dfn", "em", "i", "ins", "kbd", "label", "mark", "q", "s", "samp", "small", "span", "strong", "sub", "sup", "time", "u", "var", "br", "wbr"])
+// Boxes of their own, and the containers whose children are each one: their text doesn't run on
+// into the next element's
+const OWN_BOX = /^(?:block|flex|grid|table|list-item|flow-root)$/
+const ITEMS_BOX = /^(?:inline-)?(?:flex|grid)$/
+// An element's text as one line, as it reads on the page: inline elements run together ($<sup>.</sup>99
+// is $.99, $48<span>/mo</span> is $48/mo), while a box of its own, a flex or grid item, or a <br> is set
+// apart by a space
+const lineText = (node: HtmlElement, page: Page) => {
+    const display = (element: HtmlElement | null) => (element ? page.styles.get(element)?.values.get("display")?.trim().toLowerCase() : null) ?? ""
+    const parts: string[] = []
+    const pending: (HtmlNode | " ")[] = [...node.children].reverse()
+    while (pending.length > 0) {
+        const current = pending.pop()!
+        if (current === " ") parts.push(" ")
+        else if (current.kind === "text") parts.push(current.text)
+        else if (current.tag === "br") parts.push(" ")
+        else if (!NOT_COPY.has(current.tag)) {
+            const apart = OWN_BOX.test(display(current)) || ITEMS_BOX.test(display(current.parent))
+            if (apart) pending.push(" ")
+            for (let index = current.children.length - 1; index >= 0; index--) pending.push(current.children[index])
+            if (apart) pending.push(" ")
+        }
+    }
+    return parts.join("").replace(/\s+/g, " ").trim()
+}
+
+// What makes a figure a price on a page that isn't a landing: a period right after it ($48 / month,
+// $32 billed monthly), a lead right before it (from, starting at, billed yearly at), or plan words in
+// its own line or in the heading of the card it's in. A plan word elsewhere in the card (an activity
+// list's "Switched to the Pro plan") says nothing about an order total beside it.
+const PERIOD_AFTER = /^\s*(?:\/\s?(?:mo|month|yr|year|wk|week)\b|(?:per|a|an|each|every) (?:month|year|week|user|seat)\b|billed\b|(?:monthly|annually|yearly|weekly)\b)/i
+const PRICE_LEAD = /\b(?:from|starting at|starts at|only|just|billed (?:\w+ )?at)\s*$/i
 const PLAN_WORDS = /\b(?:plans?|tiers?|subscriptions?|membership|pricing|prices?|upgrade|packages?)\b/i
 // The card or section a figure sits in, a few levels up at most
 const cardOf = (node: HtmlElement) => {
@@ -1018,43 +1156,88 @@ const cardOf = (node: HtmlElement) => {
     }
     return node.parent ?? node
 }
+// A card's title: the first heading among its first elements (a card's title comes before its body)
+const headingOf = (card: HtmlElement) => {
+    const pending = elementChildren(card).reverse()
+    for (let seen = 0; pending.length > 0 && seen < 200; seen++) {
+        const current = pending.pop()!
+        if (/^h[1-4]$/.test(current.tag)) return textContent(current).slice(0, 200)
+        const children = elementChildren(current)
+        for (let index = children.length - 1; index >= 0; index--) pending.push(children[index])
+    }
+    return ""
+}
+const TABLE = new Set(["table"])
 
 // Prices the request never gave. The copy policy allows one only when the brief or the wireframe gives
 // it: on a landing page every money figure is a price (its offer cards, a plan, a table of rates); on a
-// settings, profile or other page, a figure with a period, a "from" or a plan card around it is one.
-// A dashboard's amounts are its sample data, and a refine keeps what it was given.
+// settings, profile or other page, a figure with a period, a lead or plan words around it is one. A
+// table's amounts there are data, a dashboard's are its sample data, and a refine keeps what it was given.
 const priceIssues = (page: Page, context: ValidationContext): Issue[] => {
     const kind = context.pageKind
     if (!kind || kind === "dashboard") return []
-    const supplied = suppliedAmounts(context.suppliedText ?? "")
+    const supplied = suppliedAmounts([context.suppliedText ?? "", context.suppliedFigures ?? ""].join("\n"))
     // A figure in a proof band is the proof check's
     const bands = kind === "landing" ? proofBands(page) : []
-    const invented = new Map<string, HtmlElement>()
+    // Which elements hold only a line of text (phrasing inside), worked out from the leaves up: such an
+    // element is read as one line, and the phrasing inside it isn't read again on its own
+    const line = new Map<HtmlElement, boolean>()
+    for (let index = page.all.length - 1; index >= 0; index--) {
+        const node = page.all[index]
+        line.set(node, elementChildren(node).every((child) => PHRASING.has(child.tag) && line.get(child)))
+    }
+    // The line next to an element on either side, for a figure alone in its own (<p>$48</p><p>per
+    // month</p>): only a neighbor that is itself one line of text, so no figure reads a whole block
+    const places = new Map<HtmlElement, { before: HtmlElement | undefined; after: HtmlElement | undefined }>()
+    const neighbors = (node: HtmlElement) => {
+        if (!places.has(node) && node.parent) {
+            const siblings = elementChildren(node.parent)
+            siblings.forEach((sibling, at) => places.set(sibling, { before: siblings[at - 1], after: siblings[at + 1] }))
+        }
+        const { before, after } = places.get(node) ?? { before: undefined, after: undefined }
+        const read = (sibling: HtmlElement | undefined) => (sibling && line.get(sibling) && !NOT_COPY.has(sibling.tag) ? lineText(sibling, page) : "")
+        return { before: read(before), after: read(after) }
+    }
+    const headings = new Map<HtmlElement, string>()
+    const headingAbove = (node: HtmlElement) => {
+        const card = cardOf(node)
+        if (!headings.has(card)) headings.set(card, headingOf(card))
+        return headings.get(card)!
+    }
+    const invented = new Map<number, { figure: string; node: HtmlElement }>()
     for (const node of page.all) {
-        if (isWithin(node, NOT_COPY) || page.styles.get(node)?.hidden || bands.some((band) => contains(band, node))) continue
-        const text = ownText(node)
-        if (!text) continue
-        for (const match of text.matchAll(MONEY)) {
+        if (PHRASING.has(node.tag) && node.parent && line.get(node.parent)) continue
+        const text = line.get(node) ? lineText(node, page) : ownText(node)
+        if (!/\d/.test(text)) continue
+        const matches = [...text.matchAll(MONEY)]
+        if (matches.length === 0 || isWithin(node, NOT_COPY) || page.styles.get(node)?.hidden || bands.some((band) => contains(band, node))) continue
+        for (const match of matches) {
             const figure = match[0].trim()
-            if (supplied.has(amountOf(figure)) || invented.has(figure)) continue
+            const amount = amountOf(figure)
+            if (amount === null || supplied.has(amount) || invented.has(amount)) continue
             if (kind !== "landing") {
-                // Off a landing page, a table's or a chart's amounts are data, not prices
-                if (isWithin(node, new Set(["table"]))) continue
-                const priced = PERIOD.test(textContent(node)) || PERIOD.test(textContent(node.parent ?? node)) || PRICE_LEAD.test(text.slice(0, match.index)) || PLAN_WORDS.test(textContent(cardOf(node)))
+                if (isWithin(node, TABLE)) continue
+                // The figure's own line, and its neighbors' when it's alone in its element
+                const own = { before: text.slice(0, match.index), after: text.slice(match.index + match[0].length) }
+                const alone = !/[a-z]/i.test(own.before + own.after)
+                const near = alone ? neighbors(node) : { before: "", after: "" }
+                const before = `${near.before} ${own.before}`.trim().slice(-60)
+                const after = `${own.after} ${near.after}`.trim().slice(0, 60)
+                const priced = PERIOD_AFTER.test(after) || PRICE_LEAD.test(before) || PLAN_WORDS.test(`${before} ${after}`) || PLAN_WORDS.test(headingAbove(node))
                 if (!priced) continue
             }
-            invented.set(figure, node)
+            invented.set(amount, { figure, node })
         }
     }
     if (invented.size === 0) return []
-    const nodes = [...invented.values()]
+    const nodes = [...invented.values()].map(({ node }) => node)
     return [{
         kind: "price",
         severity: "warning",
         key: "price|figures",
         count: invented.size,
         regions: regionsOf(nodes),
-        message: `Prices the request never gave: ${[...invented.keys()].slice(0, 5).map((figure) => `"${figure}"`).join(", ")} (in ${[...new Set(nodes.map((node) => nearestLandmark(node) ?? describeElement(node)))].slice(0, 3).join(", ")}). Show a price only when the brief or the wireframe gives it; with none, name what's sold or the plan and what it includes, with a "Contact us" or "See plans" button in place of the figure.`,
+        message: `Prices the request never gave: ${[...invented.values()].slice(0, 5).map(({ figure }) => `"${figure}"`).join(", ")} (in ${[...new Set(nodes.map((node) => nearestLandmark(node) ?? describeElement(node)))].slice(0, 3).join(", ")}). Show a price only when the brief or the wireframe gives it; with none, name what's sold or the plan and what it includes, with a "Contact us" or "See plans" button in place of the figure.`,
     }]
 }
 
@@ -1063,68 +1246,79 @@ const priceIssues = (page: Page, context: ValidationContext): Issue[] => {
 // How far a bar may be from its printed value, against the chart's other bars, before it's flagged:
 // its size per unit off the chart's median by more than a quarter
 export const MAX_BAR_DRIFT = 0.25
+// The shortest bar drawn at a fixed height, px: a 1px or 2px box is a divider or a gridline
+const MIN_FIXED_BAR = 3
 
-type Bar = { node: HtmlElement; axis: "height" | "width" | "fixed"; size: number }
+type Axis = "height" | "width" | "fixed"
+// A box that could be a chart's bar, with each way it's sized (null where it isn't sized that way): a
+// percent height, a percent width, a fixed height in px. Which one carries the chart's numbers is
+// decided per chart: an h-full fill is 100% tall in every row of a horizontal chart.
+type Bar = { node: HtmlElement } & Record<Axis, number | null>
 const percentOf = (value: string | undefined) => (value && /^\s*[\d.]+%\s*$/.test(value) ? parseFloat(value) : null)
-// A horizontal bar's width as a percentage: inline (width: 42%) or a class (w-[42%], w-1/2). The style
+const inRange = (value: number | null) => (value !== null && value > 0 && value <= 100 ? value : null)
+// A bar's width as a percentage: inline (width: 42%), a class (w-[42%], w-1/2, w-full), less a slide to
+// the left (shadcn's Progress fill is w-full with transform: translateX(-58%), showing 42%). The style
 // engine doesn't read widths.
 const widthPercent = (node: HtmlElement) => {
-    const inline = /(?:^|;)\s*width\s*:\s*([\d.]+)%/i.exec(node.attributes.get("style") ?? "")
-    if (inline) return parseFloat(inline[1])
-    for (const name of node.classes) {
+    const style = node.attributes.get("style") ?? ""
+    const inline = /(?:^|;)\s*width\s*:\s*([\d.]+)%/i.exec(style)
+    let width = inline ? parseFloat(inline[1]) : null
+    for (const name of width === null ? node.classes : []) {
         if (name.includes(":")) continue
         const base = name.replace(/^!|!$/g, "")
         const arbitrary = /^w-\[([\d.]+)%\]$/.exec(base)
-        if (arbitrary) return parseFloat(arbitrary[1])
         const fraction = /^w-(\d+)\/(\d+)$/.exec(base)
-        if (fraction) return (Number(fraction[1]) / Number(fraction[2])) * 100
+        width = arbitrary ? parseFloat(arbitrary[1]) : fraction ? (Number(fraction[1]) / Number(fraction[2])) * 100 : base === "w-full" ? 100 : null
+        if (width !== null) break
     }
-    return null
+    const slid = /(?:^|;)\s*transform\s*:\s*translateX\(\s*-([\d.]+)%\s*\)/i.exec(style)
+    return width !== null && slid ? width - parseFloat(slid[1]) : width
 }
-const painted = (node: HtmlElement) => node.classes.some((name) => /^c-[a-z-]+-bg$|^!?bg-/.test(name)) || /(?:^|;)\s*background(?:-color)?\s*:/i.test(node.attributes.get("style") ?? "")
+// A box with a fill of its own: one of the contract's fill classes, or as the page draws it, a background
+// color that shows or a gradient. An image box's bg-cover or bg-center is no fill.
+const painted = (node: HtmlElement, page: Page) => {
+    if (node.classes.some((name) => name in FILL_ROLE || /^!?bg-(?:gradient|linear|radial|conic)-/.test(name))) return true
+    const values = page.styles.get(node)?.values
+    const color = parseColor(values?.get("background-color")?.trim() ?? "transparent")
+    return Boolean(color && color.a > 0) || /gradient\(/i.test(values?.get("background-image") ?? "")
+}
 // A bar: a painted box, empty or holding only its own short number
 const NUMBER_ONLY = /^[$€£¥]?\d[\d,]*(?:\.\d+)?\s?(?:%|[kmb])?$/i
-const barLike = (node: HtmlElement) => {
+const barLike = (node: HtmlElement, page: Page) => {
     const children = elementChildren(node)
-    if (!painted(node) || children.some((child) => elementChildren(child).length > 0)) return false
+    if (children.some((child) => elementChildren(child).length > 0) || !painted(node, page)) return false
     const text = textContent(node)
     return (children.length === 0 && !text) || (text.length <= 12 && NUMBER_ONLY.test(text))
 }
 const barsOf = (page: Page): Bar[] => {
     const bars: Bar[] = []
     for (const node of page.all) {
-        if (node.tag === ROOT || /^(img|input|br|hr|span|a|button|p|h\d|li|td|th|label)$/.test(node.tag) || isWithin(node, NOT_COPY) || !barLike(node)) continue
+        if (node.tag === ROOT || /^(img|input|br|hr|span|a|button|p|h\d|li|td|th|label)$/.test(node.tag) || !barLike(node, page) || isWithin(node, NOT_COPY)) continue
         const style = page.styles.get(node)!
         if (style.hidden || /^(absolute|fixed)$/.test(style.values.get("position")?.trim() ?? "")) continue
-        const height = percentOf(style.values.get("height"))
-        if (height !== null && height > 0 && height <= 100) {
-            bars.push({ node, axis: "height", size: height })
-            continue
-        }
-        const width = widthPercent(node)
-        if (width !== null && width > 0 && width <= 100) {
-            bars.push({ node, axis: "width", size: width })
-            continue
-        }
         // A fixed height (h-24, 120px) on an empty box with no fixed width: the prompt's other way to draw
-        // bars, and never an avatar or a swatch, which have a width too
-        const fixed = /^([\d.]+)(px|rem)$/.exec(style.values.get("height")?.trim() ?? "")
-        if (fixed && elementChildren(node).length === 0 && !textContent(node) && !node.classes.some((name) => /^(?:w|size)-(?:\d|px|\[)/.test(name))) {
-            bars.push({ node, axis: "fixed", size: parseFloat(fixed[1]) * (fixed[2] === "rem" ? 16 : 1) })
-        }
+        // bars, and never an avatar or a swatch with a width of its own
+        const px = /^([\d.]+)(px|rem)$/.exec(style.values.get("height")?.trim() ?? "")
+        const tall = px ? parseFloat(px[1]) * (px[2] === "rem" ? 16 : 1) : 0
+        const fixed = tall >= MIN_FIXED_BAR && elementChildren(node).length === 0 && !textContent(node) && !node.classes.some((name) => /^(?:w|size)-(?:\d|px|\[)/.test(name)) ? tall : null
+        const bar = { node, height: inRange(percentOf(style.values.get("height"))), width: inRange(widthPercent(node)), fixed }
+        if (bar.height !== null || bar.width !== null || bar.fixed !== null) bars.push(bar)
     }
     return bars
 }
 
 // A printed value: no sign (a +12% is a change, not a size), a number, a k, m, b or %, and maybe a short
-// unit word. Never an axis label: a month, a day, a quarter or a year.
+// unit word. Never an axis label: a month, a day, a quarter, a year, an hour, a date or a range.
 const BAR_VALUE = /^[$€£¥]?(\d[\d,]*(?:\.\d+)?)\s?(%|[kmb])?(?:\s?[a-z]{1,8})?$/i
 const AXIS_WORD = /^(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun|q[1-4]|w\d+|(?:19|20)\d\d)$/i
-// Axis labels that hold digits: Week 1, Day 5, Q3, 2024, 9am
-const AXIS_LABEL = /^(?:(?:week|wk|day|month|q|w)\s?\d{1,2}|(?:19|20)\d\d|\d{1,2}\s?(?:am|pm)|\d{1,2}:\d\d)$/i
+const MONTH = String.raw`(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?`
+// Axis labels that hold digits: Week 1, Day 5, Q3, 2024, 9am, 14:00, a range (7d, 12h, 6mo, 1y), a date
+// (5 Dec, Dec 5, 12/05)
+const AXIS_LABEL = new RegExp(String.raw`^(?:(?:week|wk|day|month|q|w)\s?\d{1,2}|(?:19|20)\d\d|\d{1,2}\s?(?:am|pm)|\d{1,2}:\d\d(?:\s?(?:am|pm))?|\d{1,3}(?:d|h|w|wk|mo|y|yr)|\d{1,2}(?:st|nd|rd|th)?\s${MONTH}|${MONTH}\s\d{1,2}(?:st|nd|rd|th)?|\d{1,2}/\d{1,2})$`, "i")
 const barValue = (text: string) => {
-    const match = BAR_VALUE.exec(text.trim())
-    if (!match || AXIS_WORD.test(text.trim())) return null
+    const trimmed = text.trim()
+    const match = BAR_VALUE.exec(trimmed)
+    if (!match || AXIS_WORD.test(trimmed) || AXIS_LABEL.test(trimmed)) return null
     return Number(match[1].replace(/,/g, "")) * (SCALES[(match[2] ?? "").toLowerCase()] ?? 1)
 }
 const median = (values: number[]) => {
@@ -1133,56 +1327,98 @@ const median = (values: number[]) => {
     return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2
 }
 const unitOf = (text: string) => `${/^[$€£¥]/.exec(text)?.[0] ?? ""}${text.includes("%") ? "%" : ""}`
+// Padding on a box: a card or a tile has it, a bar's track doesn't
+const padded = (node: HtmlElement) => node.classes.some((name) => /^!?p[xytrblse]?-(?:[1-9]|0\.5|\[)/.test(name))
 
 // A chart whose bars print their values, drawn at sizes that don't follow them: a 120 bar shorter than an
 // 80 one. Each bar's size per unit is compared with the chart's median, so a chart whose tallest bar is
 // drawn at 70% still passes. Charts without a printed value per bar, stacked or grouped bars, mixed
-// units and tiles with a delta or a goal beside their number are left alone.
+// units, bars all one size (a divider per row, an image box per card) and tiles with a delta or a goal
+// beside their number are left alone.
 const chartScaleIssues = (page: Page): Issue[] => {
     const bars = barsOf(page)
-    // A chart: the lowest box that holds two or more bars along the same axis
+    if (bars.length < 3) return []
+    const barAt = new Map(bars.map((bar) => [bar.node, bar]))
+    // How many bars each element holds, counted once from the leaves up
+    const held = new Map<HtmlElement, number>()
+    for (let index = page.all.length - 1; index >= 0; index--) {
+        const node = page.all[index]
+        const count = (held.get(node) ?? 0) + (barAt.has(node) ? 1 : 0)
+        held.set(node, count)
+        if (node.parent && count > 0) held.set(node.parent, (held.get(node.parent) ?? 0) + count)
+    }
+    // A chart: the lowest box that holds two or more bars. Each bar's walk up passes only boxes that hold
+    // it alone, so the walks together cover the page once.
     const charts = new Map<HtmlElement, Bar[]>()
     for (const bar of bars) {
         for (let at = bar.node.parent; at && at.tag !== ROOT; at = at.parent) {
-            if (bars.filter((other) => other.axis === bar.axis && contains(at!, other.node)).length >= 2) {
-                charts.set(at, [...(charts.get(at) ?? []), bar])
-                break
-            }
+            if ((held.get(at) ?? 0) < 2) continue
+            const members = charts.get(at)
+            if (members) members.push(bar)
+            else charts.set(at, [bar])
+            break
         }
     }
     const issues: Issue[] = []
     for (const [chart, members] of charts) {
-        const pairs: { bar: Bar; value: number; text: string; label: string }[] = []
-        let tiles = false
-        for (const bar of members) {
+        if (members.length < 3) continue
+        // The chart's axis: the way its bars are sized that changes from bar to bar
+        const axis = (["height", "width", "fixed"] as const).find((candidate) => {
+            const sizes = members.flatMap((bar) => (bar[candidate] === null ? [] : [bar[candidate]!]))
+            return sizes.length >= members.length * 0.75 && new Set(sizes.map((size) => Math.round(size * 10))).size > 1
+        })
+        if (!axis) continue
+        const sized = members.filter((bar) => bar[axis] !== null)
+        // Each bar's item, the chart's child it sits in, and how many bars each item holds
+        const itemOf = new Map<Bar, HtmlElement>()
+        const perItem = new Map<HtmlElement, number>()
+        for (const bar of sized) {
             let item = bar.node
             while (item.parent && item.parent !== chart) item = item.parent
-            // A card per item is a row of tiles (a goal bar under each figure), not a chart
-            if (item.tag === "article" || item.classes.includes("c-card-bg")) tiles = true
+            itemOf.set(bar, item)
+            perItem.set(item, (perItem.get(item) ?? 0) + 1)
+        }
+        // A box of its own per item, a card or a tile with its own fill or border and padding, holding words
+        // besides its bar, is a row of tiles (a figure with a goal bar under it), not a chart
+        const tile = (item: HtmlElement, bar: Bar) =>
+            item.tag === "article" || item.classes.includes("c-card-bg") ||
+            (item !== bar.node && padded(item) && (painted(item, page) || item.classes.some((name) => /^!?border(?:-[248])?!?$/.test(name))) && textContent(item).length > textContent(bar.node).length)
+        if (sized.some((bar) => tile(itemOf.get(bar)!, bar))) continue
+        const pairs: { bar: Bar; size: number; value: number; text: string; label: string }[] = []
+        for (const bar of sized) {
+            const item = itemOf.get(bar)!
             // One bar per item: a stacked or grouped column is left alone
-            if (members.filter((other) => contains(item, other.node)).length > 1) continue
+            if ((perItem.get(item) ?? 0) > 1) continue
             const texts = elementsOf(item).filter((node) => !node.classes.some((name) => /^t-h[1-3]$/.test(name))).map(ownText).filter(Boolean)
             const values = texts.map((text) => ({ text, value: barValue(text) })).filter((entry): entry is { text: string; value: number } => entry.value !== null)
             if (values.length !== 1) continue
             const others = texts.filter((text) => text !== values[0].text)
             // Another number beside it that isn't an axis label (a delta, a goal): a tile, not a column
             if (others.some((text) => /\d/.test(text) && !AXIS_LABEL.test(text))) continue
-            pairs.push({ bar, value: values[0].value, text: values[0].text, label: others.join(" ") })
+            pairs.push({ bar, size: bar[axis]!, value: values[0].value, text: values[0].text, label: others.join(" ") })
         }
-        if (tiles || pairs.length < 3 || pairs.length < members.length * 0.75) continue
+        if (pairs.length < 3 || pairs.length < members.length * 0.75) continue
         const numbers = pairs.map((pair) => pair.value)
         const steps = numbers.slice(1).map((value, index) => value - numbers[index])
-        // Numbers that are each item's only text and step evenly (1, 8, 15, 22) are the axis's labels
-        if (pairs.every((pair) => !pair.label) && numbers.every(Number.isInteger) && steps.every((step) => step > 0 && step === steps[0])) continue
+        // Numbers that are each item's only text and step evenly, up or down (1, 8, 15, 22; 150, 100, 50),
+        // are an axis's labels or ticks; 1, 2, 3 … in order are ranks or steps, whatever else is beside them
+        if (pairs.every((pair) => !pair.label) && numbers.every(Number.isInteger) && steps.every((step) => step !== 0 && step === steps[0])) continue
+        if (numbers.every((value, index) => value === index + 1)) continue
         if (new Set(pairs.map((pair) => unitOf(pair.text))).size > 1 || numbers.some((value) => value <= 0)) continue
-        const perUnit = pairs.map((pair) => pair.bar.size / pair.value)
+        const perUnit = pairs.map((pair) => pair.size / pair.value)
         const typical = median(perUnit)
         const off = pairs.map((pair, index) => ({ ...pair, drift: perUnit[index] / typical - 1 })).filter((pair) => Math.abs(pair.drift) > MAX_BAR_DRIFT)
         if (off.length === 0) continue
         const worst = off.reduce((a, b) => (Math.abs(b.drift) > Math.abs(a.drift) ? b : a))
         const largest = pairs.reduce((a, b) => (b.value > a.value ? b : a))
-        const property = worst.bar.axis === "width" ? "width" : "height"
-        const unit = worst.bar.axis === "fixed" ? "px" : "%"
+        const property = axis === "width" ? "width" : "height"
+        const unit = axis === "fixed" ? "px" : "%"
+        const target = Math.round(worst.value * typical)
+        const others = off.length - 1
+        // One size to draw it at, in its own terms; past what its row or track holds, a new scale for all
+        const fix = unit === "%" && target > 100
+            ? `That's more than its ${axis === "width" ? "track" : "row"} holds, so size every bar as its value ÷ the largest value × 100% of ${axis === "width" ? "its track" : "a row with a set height"} instead (${worst.text} of ${largest.text} is ${property}: ${Math.round((worst.value / largest.value) * 100)}%).`
+            : `Draw it at ${property}: ${target}${unit}${others ? ` and the other ${others === 1 ? "one" : others} at the same scale` : ""}, so the bars compare as the numbers do.`
         const where = nearestLandmark(chart) ?? describeElement(chart)
         issues.push({
             kind: "chart-scale",
@@ -1190,7 +1426,7 @@ const chartScaleIssues = (page: Page): Issue[] => {
             key: `chart-scale|${where}`,
             count: off.length,
             regions: regionsOf(off.map((pair) => pair.bar.node)),
-            message: `${off.length} chart bar${off.length === 1 ? "" : "s"} (in ${where}) out of step with ${off.length === 1 ? "its" : "their"} printed value${off.length === 1 ? "" : "s"}: "${worst.text}" is drawn at ${property} ${Math.round(worst.bar.size)}${unit}, where the other bars put it at ${Math.round(worst.value * typical)}${unit}. Size every bar as its value ÷ the largest value × 100% of a row with a set height (${worst.text} of ${largest.text} is ${property}: ${Math.round((worst.value / largest.value) * 100)}%), so the bars compare as the numbers do.`,
+            message: `${off.length} chart bar${off.length === 1 ? "" : "s"} (in ${where}) out of step with ${off.length === 1 ? "its" : "their"} printed value${off.length === 1 ? "" : "s"}: "${worst.text}" is drawn at ${property} ${Math.round(worst.size)}${unit}, where the other bars put it at ${target}${unit}. ${fix}`,
         })
     }
     return issues

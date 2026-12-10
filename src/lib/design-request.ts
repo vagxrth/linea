@@ -32,9 +32,14 @@ export const DESIGN_MAX_ATTEMPTS = 3
 // the first two, and the repair call's one retry the next left, so the repair of a design that already
 // needed both waits 5s for a provider that keeps failing
 export const DESIGN_RETRY_DELAYS = [500, 1_500, 5_000] as const
-// How long one call may run before it's aborted and tried again, ms. The evals' designs took 13-33s
-// each, repairs included, so a call still running at 75s has stalled: eval run 6b sat on one for 625s.
+// How long one call may go with nothing new from the model before it's aborted and tried again, ms:
+// before its first words (while it thinks) or between them. The evals' designs took 13-33s each,
+// repairs included; eval run 6b's call sent its whole page and then sat silent for 625s. A page that's
+// still coming isn't cut for being long.
 export const DESIGN_ATTEMPT_TIMEOUT_MS = 75_000
+// The longest one call may run in all, ms, however steadily it streams: a page still coming at 150s is
+// cut and tried again with less thinking, as a design that stopped early is, so no call runs for minutes
+export const DESIGN_ATTEMPT_MAX_MS = 150_000
 
 export const designProviderOptions = (thinkingBudget: number = DESIGN_THINKING_BUDGET) => ({
     google: { thinkingConfig: { thinkingBudget } } satisfies GoogleGenerativeAIProviderOptions,

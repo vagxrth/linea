@@ -10,7 +10,8 @@
 //                                           app's key. Initial, workflow and refine rounds: a design is
 //                                           one model call, plus up to two to retry it (if it stops
 //                                           early, or the provider fails it with a 503, 429, 5xx,
-//                                           network error or no output, or a call runs past 75s and is
+//                                           network error or no output, or a call goes 75s without
+//                                           sending anything, or is still streaming at 150s, and is
 //                                           aborted) and one to repair it. The SDK retries nothing;
 //                                           every HTTP request counts against the cap, a timed-out one
 //                                           too.
@@ -213,7 +214,7 @@ const live = async (prepared: Prepared[], out: string | null, repeat: number, ca
                 maxRetries: 0,
                 onAttempt: (report) => {
                     attempts.push(report)
-                    console.log(JSON.stringify({ call: calls, route, fixture, run: number, attempt: report.attempt, ...(report.retry ? { retry: true } : {}), mode: report.mode, finishReason: report.finishReason, ...(report.error ? { reason: report.error } : {}), ms: report.ms, usage: report.usage }))
+                    console.log(JSON.stringify({ call: calls, route, fixture, run: number, attempt: report.attempt, ...(report.retry ? { retry: true } : {}), mode: report.mode, finishReason: report.finishReason, ...(report.error ? { reason: report.error } : {}), ...(report.streamed ? { streamed: report.streamed } : {}), ms: report.ms, usage: report.usage }))
                 },
                 onCheck: (report) => {
                     check = report
