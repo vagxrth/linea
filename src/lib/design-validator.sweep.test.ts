@@ -49,7 +49,7 @@ const EXPECTED: Record<string, string> = {
     "eval-2026-11-12b/settings-form-refine.html": "1 error (contract-variant), 1 warning (switch-track)",
     "eval-2026-11-12b/workflow-dashboard.html": "0 errors, 0 warnings",
     "eval-2026-11-12b/workflow-profile.html": "0 errors, 0 warnings",
-    "eval-2026-11-12b/workflow-settings.html": "0 errors, 2 warnings (color, price)",
+    "eval-2026-11-12b/workflow-settings.html": "0 errors, 1 warning (color)",
 
     // Run 5
     "eval-2026-12-04/landing-initial.html": "0 errors, 2 warnings (proof, price)",
@@ -109,14 +109,19 @@ const applySuggestedFixes = (html: string, issues: Issue[], contract: DesignCont
         page = page.replace(/class="([^"]*)"/g, (whole, list: string) => {
             const classes = list.split(/\s+/)
             if (!classes.includes(from) || (onlyTracks && !classes.some((name) => /(^|:)peer-checked:!?(bg-|c-)/.test(name)))) return whole
-            return `class="${classes.map((name) => (name === from ? to : name)).join(" ")}"`
+            return `class="${classes.map((name) => (name === from ? to : name)).filter(Boolean).join(" ")}"`
         })
     }
     for (const issue of issues.filter((found) => found.repairable)) {
-        if (issue.kind === "color") for (const [, to, from] of issue.message.matchAll(/(\S+) in place of (\S+?)[,)]/g)) swap(from, to, false)
+        // Each swap in the list the message gives in parentheses: "(c-border in place of border-gray-200, …)"
+        if (issue.kind === "color") for (const [, to, from] of issue.message.matchAll(/(?<=[(\s])([^\s(]\S*) in place of (\S+?)[,)]/g)) swap(from, to, false)
         if (issue.kind === "switch-track") {
-            const [, to, from] = /Draw the off track in (\S+) \([^)]*\) in place of its (\S+?)(?:,|\.)/.exec(issue.message)!
-            swap(from, to, true)
+            // Its fills, one or several ("in place of its bg-white and c-secondary-bg, all of them"): the new
+            // color takes the first's place, and the others go
+            const [, to, list] = /Draw the off track in (\S+) \([^)]*\) in place of its (.+?)(?:, which|, all of them|, declared|, and add|\.)/.exec(issue.message)!
+            const [first, ...rest] = list.split(/, | and /)
+            swap(first, to, true)
+            for (const fill of rest) swap(fill, "", true)
         }
     }
     const camel = (name: string) => name.replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase()) as keyof DesignContract["colors"]
@@ -157,6 +162,15 @@ describe("the warnings the repair is sent for, on the settings pages of runs 5, 
         // And it's a repair the check keeps: nothing it brings in is an error
         expect(errorCount(after)).toBe(0)
         expect(repairIsBetter(before, after)).toBe(true)
+    })
+
+    it("writes each swap the way the message names it, the first in its list included", () => {
+        const page = '<div data-generated-ui><style>.c-border { border-color: var(--c-border) }</style><div class="relative after:absolute after:border after:border-gray-300"><div class="border-b border-gray-200 md:border-b-0 md:border-r md:border-gray-200">A</div></div></div>'
+        const contract = evalRequestFor("eval-2026-12-04/settings-form-initial.html").contract
+        const fixed = applySuggestedFixes(page, validate(page, contract, { mode: "initial" }), contract)
+        expect(fixed).toContain('class="relative after:absolute after:border after:border-[var(--c-border)]"')
+        expect(fixed).toContain('class="border-b border-[var(--c-border)] md:border-b-0 md:border-r md:border-[var(--c-border)]"')
+        expect([...fixed.matchAll(/class="([^"]*)"/g)].flatMap(([, list]) => list.split(" ")).filter((name) => name.startsWith("("))).toEqual([])
     })
 
     it("knows a gray hairline when it sees one, the way the swaps above are checked", () => {

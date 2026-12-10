@@ -129,8 +129,8 @@ describe("the eval's outcomes", () => {
     })
 
     it("plans initial, workflow and refine designs within the cap", () => {
-        expect(livePlan(3, 1, 9)).toBe("Planned: 9 designs (9 a run × 1 run: initial, then workflow, then refine), one model call each, plus up to two retries and one repair: 9 to 36 calls. Cap: 9, so at most 9 calls are made; designs past the cap are skipped, and a retry or repair that wouldn't fit isn't made.")
-        expect(livePlan(3, 1, 30)).toBe("Planned: 9 designs (9 a run × 1 run: initial, then workflow, then refine), one model call each, plus up to two retries and one repair: 9 to 36 calls. Cap: 30, so at most 30 calls are made; designs past the cap are skipped, and a retry or repair that wouldn't fit isn't made.")
+        expect(livePlan(3, 1, 9)).toBe("Planned: 9 designs (9 a run × 1 run: initial, then workflow, then refine), one model call each, plus up to two retries and one repair: 9 to 36 calls, and one more for each repair the provider fails, if the cap has room. Cap: 9, so at most 9 calls are made; designs past the cap are skipped, and a retry or repair that wouldn't fit isn't made.")
+        expect(livePlan(3, 1, 30)).toBe("Planned: 9 designs (9 a run × 1 run: initial, then workflow, then refine), one model call each, plus up to two retries and one repair: 9 to 36 calls, and one more for each repair the provider fails, if the cap has room. Cap: 30, so at most 30 calls are made; designs past the cap are skipped, and a retry or repair that wouldn't fit isn't made.")
         expect(livePlan(3, 2, 30)).toContain("18 designs (9 a run × 2 runs")
     })
 })

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { toHex } from "./design-colors"
-import { computeStyles, drawnColors, matchesSelector, mediaApplies, parseSelector, parseStylesheet, utility } from "./design-styles"
+import { compareClassNames, computeStyles, drawnColors, matchesSelector, mediaApplies, parseSelector, parseStylesheet, utility } from "./design-styles"
 import { elementsOf, ownText, parseHtml, textContent, type HtmlElement } from "./html-tree"
 
 // The computed style of the element whose own text is `text`
@@ -68,6 +68,21 @@ describe("the cascade in a design's frame", () => {
         const page = styled('<div><style>.pill { color: #FFFFFF }</style><span class="pill text-slate-900">A</span><span class="pill text-slate-900" style="color: #111111">B</span></div>')
         expect(toHex(page.style("A").color!)).toBe("#FFFFFF")
         expect(toHex(page.style("B").color!)).toBe("#111111")
+    })
+
+    it("orders classes that set the same property as Tailwind 4 does: by name, numbers as numbers, whatever the attribute's order", () => {
+        const surface = (classes: string) => styled(`<div><div class="${classes}"><p>A</p></div></div>`).colors("A")!.surface
+        // bg-white sorts after bg-[…] (a "[" before letters), so it wins either way round
+        for (const classes of ["bg-white bg-[#123456]", "bg-[#123456] bg-white"]) expect(surface(classes)).toBe("#FFFFFF")
+        // bg-gray-100 after bg-gray-50: 100 is more than 50, though "1" sorts before "5"
+        expect(surface("bg-gray-100 bg-gray-50")).toBe(surface("bg-gray-100"))
+        expect(toHex(styled('<div><p class="text-white text-[#123456]">A</p></div>').style("A").color!)).toBe("#FFFFFF")
+        // A variant still comes after a plain class, and an important one wins over both
+        expect(surface("md:bg-[#123456] bg-white")).toBe("#123456")
+        expect(surface("!bg-[#123456] bg-white")).toBe("#123456")
+        expect(compareClassNames("w-2", "w-10")).toBeLessThan(0)
+        expect(compareClassNames("h-[120px]", "h-[40px]")).toBeGreaterThan(0)
+        expect(compareClassNames("bg-[var(--c-x)]", "bg-white")).toBeLessThan(0)
     })
 
     it("lets a background shorthand in the <style> block override a bg- class", () => {

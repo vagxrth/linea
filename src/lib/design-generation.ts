@@ -251,7 +251,9 @@ const callModel = (options: GenerateDesignOptions, request: DesignRequest, attac
     // output, so the call's own deadlines are told apart here: gone silent, a failure worth another try
     // like a dropped connection; at its time limit, a design that stopped early, tried with less thinking.
     const classify = (error: unknown): ProviderCallError | IncompleteDesignError => {
-        if (options.abortSignal?.aborted || !ranOut) return classifyProviderError(error)
+        // The user went away: not the provider's failure, and not one to try again
+        if (options.abortSignal?.aborted) return new ProviderCallError("aborted", false, undefined, { cause: options.abortSignal.reason ?? error })
+        if (!ranOut) return classifyProviderError(error)
         return ranOut === "silent" ? new ProviderCallError("timeout", true, undefined, { cause: deadline.signal.reason }) : new IncompleteDesignError("time-limit")
     }
     const reasonOf = (error: ProviderCallError | IncompleteDesignError) => (error instanceof ProviderCallError ? error.reason : error.finishReason)

@@ -568,6 +568,45 @@ export type StyleSheet = ReturnType<typeof parseStylesheet>
 
 const ROOT_STYLE: ComputedStyle = { values: new Map(), color: FRAME_TEXT, surface: FRAME_BACKDROP, opacity: 1, fontSize: REM, fontWeight: 400, hidden: false, variables: new Map() }
 
+// Tailwind's order for two classes that set the same properties with the same variants: by name, numbers
+// compared as numbers, whatever the order of the class attribute. The later one wins, so bg-white beats
+// bg-[var(--c-muted)] (a "[" sorts before letters) and w-10 beats w-2.
+const isDigit = (code: number) => code >= 48 && code <= 57
+export const compareClassNames = (a: string, z: string) => {
+    for (let index = 0; index < a.length && index < z.length; index++) {
+        if (isDigit(a.charCodeAt(index)) && isDigit(z.charCodeAt(index))) {
+            const [left] = /^\d+/.exec(a.slice(index))!
+            const [right] = /^\d+/.exec(z.slice(index))!
+            const difference = Number(left) - Number(right)
+            if (difference) return difference
+            if (left !== right) return left < right ? -1 : 1
+            index += left.length - 1
+            continue
+        }
+        if (a[index] !== z[index]) return a.charCodeAt(index) - z.charCodeAt(index)
+    }
+    return a.length - z.length
+}
+
+// An element's classes in the order they apply: variants first (md:x after x), then, among classes with
+// the same variants and properties, Tailwind's order by name, each in a place one of them held. Classes
+// that set different properties keep the attribute's order, as before.
+const inTailwindOrder = <T extends Utility & { name: string }>(items: T[]) => {
+    const ordered = [...items].sort((a, b) => a.rank - b.rank)
+    const groups = new Map<string, number[]>()
+    ordered.forEach((item, at) => {
+        const variants = splitOutside(item.name, ":").slice(0, -1).join(":")
+        const key = `${item.rank}|${variants}|${[...new Set(item.declarations.map((declaration) => declaration.property))].sort().join(",")}`
+        groups.set(key, [...(groups.get(key) ?? []), at])
+    })
+    for (const places of groups.values()) {
+        if (places.length < 2) continue
+        const members = places.map((at) => ordered[at]).sort((a, b) => compareClassNames(a.name, b.name))
+        places.forEach((at, index) => { ordered[at] = members[index] })
+    }
+    return ordered
+}
+
 // One element's computed style, from its parent's
 const styleOf = (node: HtmlElement, parent: ComputedStyle, sheet: StyleSheet, width: number): ComputedStyle => {
     const matched = sheet.rules
@@ -585,8 +624,7 @@ const styleOf = (node: HtmlElement, parent: ComputedStyle, sheet: StyleSheet, wi
     for (const [name, value] of own) variables.set(name, value)
     for (const [name, value] of own) variables.set(name, resolveVariables(value, variables))
     const variable = (name: string) => variables.get(name) ?? null
-    const utilities = node.classes.map((name) => utility(name, width, variable)).filter((item) => item.applies)
-    utilities.sort((a, b) => a.rank - b.rank)
+    const utilities = inTailwindOrder(node.classes.map((name) => ({ name, ...utility(name, width, variable) })).filter((item) => item.applies))
 
     // Weakest first; a later declaration of a property wins
     const ordered: Declaration[] = [

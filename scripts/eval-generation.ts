@@ -12,9 +12,10 @@
 //                                           early, or the provider fails it with a 503, 429, 5xx,
 //                                           network error or no output, or a call goes 75s without
 //                                           sending anything, or is still streaming at 150s, and is
-//                                           aborted) and one to repair it. The SDK retries nothing;
-//                                           every HTTP request counts against the cap, a timed-out one
-//                                           too.
+//                                           aborted) and one to repair it, and one more to retry a
+//                                           repair the provider fails, if the cap has room. The SDK
+//                                           retries nothing; every HTTP request counts against the cap,
+//                                           a timed-out one too.
 //                                           Every call is logged with its route, fixture, run, attempt,
 //                                           finish reason and, for a failed call, its reason, and
 //                                           every design with the validator's issues before and after.
@@ -48,7 +49,9 @@ import { buildImageManifest, designHtmlForPrompt, type ImageManifest } from "@/l
 import { outlineImageSlots, truncateOutline } from "@/lib/wireframe-outline"
 import { EVAL_FIXTURES, type EvalFixture } from "./eval-fixtures"
 
-// A design is at most four calls: the design, two retries if it stops early, and one repair
+// The calls planned for a design: the design, two retries if it stops early or the provider fails it,
+// and one repair. A repair the provider fails gets one more call only if the cap has room, so it isn't
+// planned for: the cap, not this count, is what a run can't pass.
 const CALLS_PER_DESIGN = 4
 const MAX_REPEAT = 5
 // The most model calls a live run makes, unless --cap says otherwise, and the most --cap allows
@@ -107,7 +110,7 @@ export const livePlan = (fixtures: number, repeat: number, cap: number) => {
     const designsPerRun = fixtures * 2 + 3
     const designs = designsPerRun * repeat
     return `Planned: ${designs} designs (${designsPerRun} a run × ${repeat} run${repeat === 1 ? "" : "s"}: initial, then workflow, then refine), one model call each, plus up to two retries and one repair: ` +
-        `${designs} to ${designs * CALLS_PER_DESIGN} calls. Cap: ${cap}, so at most ${Math.min(cap, designs * CALLS_PER_DESIGN)} calls are made` +
+        `${designs} to ${designs * CALLS_PER_DESIGN} calls, and one more for each repair the provider fails, if the cap has room. Cap: ${cap}, so at most ${Math.min(cap, designs * CALLS_PER_DESIGN)} calls are made` +
         `${designs * CALLS_PER_DESIGN > cap ? "; designs past the cap are skipped, and a retry or repair that wouldn't fit isn't made" : ""}.`
 }
 

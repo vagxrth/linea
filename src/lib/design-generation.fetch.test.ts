@@ -227,14 +227,24 @@ describe("a call that runs out of time (real SDK, fake fetch that honours its si
         expect(ConsumeCreditsQuery).not.toHaveBeenCalled()
     })
 
-    it("stopped by the user before its deadline: not tried again", async () => {
+    it("stopped by the user before its deadline: not tried again, and logged as the user's doing", async () => {
         const user = new AbortController()
         const { fetch, generator, attempts } = run([{ hang: true }, { page: true }], true, { abortSignal: user.signal, attemptTimeoutMs: 10_000 })
         setTimeout(() => user.abort(), 20)
         const failed = await drain(generator).then(() => null, (error: unknown) => error)
         expect(failed).toBeInstanceOf(ProviderCallError)
-        expect(failed).not.toMatchObject({ reason: "timeout" })
+        expect(failed).toMatchObject({ reason: "aborted", retryable: false })
         expect(fetch).toHaveBeenCalledTimes(1)
-        expect(attempts).toHaveLength(1)
+        expect(attempts.map(({ error }) => error)).toEqual(["aborted"])
+    })
+
+    it("stopped by the user partway through a page: logged as aborted with what it streamed, not as a call with no output", async () => {
+        const user = new AbortController()
+        const { fetch, generator, attempts } = run([{ stall: true, sent: HALF }, { page: true }], true, { abortSignal: user.signal, attemptTimeoutMs: 10_000 })
+        setTimeout(() => user.abort(), 20)
+        const failed = await drain(generator).then(() => null, (error: unknown) => error)
+        expect(failed).toMatchObject({ reason: "aborted", retryable: false })
+        expect(fetch).toHaveBeenCalledTimes(1)
+        expect(attempts.map(({ finishReason, error, streamed }) => [finishReason, error, streamed])).toEqual([["partial", "aborted", HALF.length]])
     })
 })
