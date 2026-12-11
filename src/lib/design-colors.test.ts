@@ -100,6 +100,19 @@ describe("tailwindColor", () => {
         expect(tailwindColor("[var(--c-background,var(--c-x))]", onlyCard)).toBeNull()
     })
 
+    it("stays quick on nesting no page writes: nothing past eight levels, nothing over 1,000 characters", () => {
+        const deepVar = (depth: number) => `[${"var(--c-x,".repeat(depth)}#FBFAF7${")".repeat(depth)}]`
+        const deepMix = (depth: number) => `[${"color-mix(in_srgb,".repeat(depth)}#FBFAF7${"_50%,#FBFAF7)".repeat(depth)}]`
+        const none = () => null
+        expect(toHex(tailwindColor(deepVar(3), none)!.color)).toBe("#FBFAF7")
+        expect(toHex(tailwindColor(deepMix(3), none)!.color)).toBe("#FBFAF7")
+        const started = performance.now()
+        // Seconds, then a stack overflow, before: 11,000 fallbacks, 3,000 mixes
+        for (const value of [deepVar(20), deepVar(11_000), deepMix(20), deepMix(3_000)]) expect(tailwindColor(value, none)).toBeNull()
+        expect(parseColor(`${"color-mix(in srgb, ".repeat(3_000)}#FBFAF7${" 50%, #FBFAF7)".repeat(3_000)}`)).toBeNull()
+        expect(performance.now() - started).toBeLessThan(500)
+    })
+
     it("resolves palette, white and black, with an opacity", () => {
         expect(toHex(tailwindColor("red-500")!.color)).toBe("#FB2C36")
         expect(toHex(tailwindColor("green-100")!.color)).toBe("#DCFCE7")

@@ -364,6 +364,23 @@ export type Utility = {
 
 const BREAKPOINTS: Record<string, number> = { sm: 640, md: 768, lg: 1024, xl: 1280, "2xl": 1536 }
 
+// A variant on one of the element's own attributes, as Tailwind 4 writes them: aria-checked: (aria-checked
+// "true"), aria-[checked=false]:, data-[state=unchecked]:, data-active: (data-active set). Whether the
+// element's attributes hold it, or null when the variant isn't one of these.
+const ARIA_STATES = new Set(["busy", "checked", "disabled", "expanded", "hidden", "pressed", "readonly", "required", "selected"])
+const attributeVariant = (variant: string, attribute: (name: string) => string | undefined): boolean | null => {
+    const pair = /^(aria|data)-\[([\w-]+)(?:=(?:"([^"]*)"|'([^']*)'|([^\]"']*)))?\]$/.exec(variant)
+    if (pair) {
+        const wanted = pair[3] ?? pair[4] ?? pair[5]
+        const value = attribute(`${pair[1]}-${pair[2]}`)
+        return wanted === undefined ? value !== undefined : value === wanted
+    }
+    const aria = /^aria-([a-z]+)$/.exec(variant)
+    if (aria && ARIA_STATES.has(aria[1])) return attribute(`aria-${aria[1]}`) === "true"
+    const data = /^data-([a-z][\w-]*)$/.exec(variant)
+    return data ? attribute(`data-${data[1]}`) !== undefined : null
+}
+
 const FONT_SIZES: Record<string, number> = { xs: 0.75, sm: 0.875, base: 1, lg: 1.125, xl: 1.25, "2xl": 1.5, "3xl": 1.875, "4xl": 2.25, "5xl": 3, "6xl": 3.75, "7xl": 4.5, "8xl": 6, "9xl": 8 }
 
 const FONT_WEIGHTS: Record<string, number> = { thin: 100, extralight: 200, light: 300, normal: 400, medium: 500, semibold: 600, bold: 700, extrabold: 800, black: 900 }
@@ -394,13 +411,20 @@ const spacingLength = (value: string): string | null => {
     return arbitrary ? arbitrary[1].replace(/_/g, " ") : null
 }
 
-export const utility = (className: string, width: number, variable: (name: string) => string | null = () => null): Utility => {
+// attribute: the element's own attributes, for a variant on one of them (aria-[checked=false]:); without
+// it such a variant never applies
+export const utility = (className: string, width: number, variable: (name: string) => string | null = () => null, attribute?: (name: string) => string | undefined): Utility => {
     const parts = splitOutside(className, ":")
     let base = parts.pop() ?? ""
     let rank = 0
     let applies = true
     for (const variant of parts) {
-        if (variant === "dark") rank += 0.5
+        const held = attribute ? attributeVariant(variant, attribute) : null
+        if (held !== null) {
+            // Tailwind puts these after the plain utilities, before the breakpoints
+            applies &&= held
+            rank += 0.25
+        } else if (variant === "dark") rank += 0.5
         else if (BREAKPOINTS[variant] !== undefined) {
             applies &&= width >= BREAKPOINTS[variant]
             rank += Object.keys(BREAKPOINTS).indexOf(variant) + 1
@@ -624,7 +648,8 @@ const styleOf = (node: HtmlElement, parent: ComputedStyle, sheet: StyleSheet, wi
     for (const [name, value] of own) variables.set(name, value)
     for (const [name, value] of own) variables.set(name, resolveVariables(value, variables))
     const variable = (name: string) => variables.get(name) ?? null
-    const utilities = inTailwindOrder(node.classes.map((name) => ({ name, ...utility(name, width, variable) })).filter((item) => item.applies))
+    const attribute = (name: string) => node.attributes.get(name)
+    const utilities = inTailwindOrder(node.classes.map((name) => ({ name, ...utility(name, width, variable, attribute) })).filter((item) => item.applies))
 
     // Weakest first; a later declaration of a property wins
     const ordered: Declaration[] = [

@@ -97,6 +97,21 @@ describe("the cascade in a design's frame", () => {
         expect(toHex(styled(html).style("B").color!)).toBe("#016630")
     })
 
+    it("applies aria- and data- variants by the element's own attributes, after its plain classes", () => {
+        const html = '<div><button role="switch" aria-checked="false" class="bg-white aria-[checked=false]:bg-red-500 aria-checked:bg-green-800">A</button>'
+            + '<button role="switch" aria-checked="true" class="bg-white aria-[checked=false]:bg-red-500 aria-checked:bg-green-800">B</button>'
+            + '<span data-state="unchecked" class="text-red-500 data-[state=checked]:text-green-800">C</span><span data-active class="text-red-500 data-active:text-green-800">D</span></div>'
+        const { style } = styled(html)
+        // bg-white comes after bg-red-500 by name, but a variant comes after both
+        expect(toHex(style("A").surface!)).toBe("#FB2C36")
+        expect(toHex(style("B").surface!)).toBe("#016630")
+        expect(toHex(style("C").color!)).toBe("#FB2C36")
+        expect(toHex(style("D").color!)).toBe("#016630")
+        // Without the element, as the palette reads a class, never
+        expect(utility("aria-[checked=false]:bg-white", 1280).applies).toBe(false)
+        expect(utility("aria-[checked=false]:bg-white", 1280, undefined, (name) => (name === "aria-checked" ? "false" : undefined))).toMatchObject({ applies: true, rank: 0.25 })
+    })
+
     it("applies a media query's rules only when it holds at the frame's width", () => {
         expect(mediaApplies("(max-width: 640px)", 1280)).toBe(false)
         expect(mediaApplies("(max-width: 640px)", 400)).toBe(true)

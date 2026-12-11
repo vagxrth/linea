@@ -801,6 +801,62 @@ describe("switch tracks", () => {
 
     it("leaves a switch that's on alone", () => {
         expect(tracks(`<div data-generated-ui><style>.c-card-bg { background-color: #FBFAF7 } .c-muted-bg { background-color: #EEEDEA }</style><div class="c-card-bg"><button role="switch" aria-checked="true" class="c-muted-bg w-10 h-6"></button></div></div>`)).toEqual([])
+        expect(tracks(`<div data-generated-ui><style>.c-card-bg { background-color: #FBFAF7 } .c-muted-bg { background-color: #EEEDEA }</style><div class="c-card-bg"><button role="switch" data-state="checked" class="c-muted-bg w-10 h-6"></button></div></div>`)).toEqual([])
+    })
+
+    it("reads an off fill written under aria-[checked=false]: or data-[state=unchecked]:, names it to replace, and passes one that shows", () => {
+        const button = (classes: string, state = 'aria-checked="false"') => `<button type="button" role="switch" ${state} aria-label="Email me" class="relative inline-flex w-11 h-6 rounded-full ${classes}"><span class="block h-5 w-5 rounded-full bg-white"></span></button>`
+        // The prompt's role="switch", its off fill under a variant: run 4's border color, 1.35:1 on the card
+        const faint = onCard(button("aria-[checked=false]:bg-[var(--c-border)] aria-[checked=true]:!bg-[var(--c-primary)]"))
+        const [issue, ...others] = tracks(faint)
+        expect(others).toEqual([])
+        expect(issue).toMatchObject({ repairable: true, key: "switch-track|faint|#DAD9D7|#FBFAF7" })
+        expect(issue.message).toContain(`Draw the off track in ${TINT} (#D0CFCD, 1.49:1 on the card, 3.62:1 from the on color #4F6F52) in place of its aria-[checked=false]:bg-[var(--c-border)],`)
+        // Done as it says, the switch shows: before, a class added beside the variant passed here and lost in the browser
+        expect(tracks(faint.replace("aria-[checked=false]:bg-[var(--c-border)]", TINT))).toEqual([])
+        expect(tracks(faint.replace("aria-[checked=false]:bg-[var(--c-border)]", `aria-[checked=false]:bg-[var(--c-border)] ${TINT}`))).toHaveLength(1)
+        // A shadcn switch whose off fill shows, and stands apart from on, isn't flagged for a fill it has
+        expect(tracks(onCard(button(`data-[state=unchecked]:${TINT} data-[state=checked]:!bg-[var(--c-primary)]`, 'data-state="unchecked"')))).toEqual([])
+    })
+
+    it("chooses the off fill against the on color the page paints once it declares it, an undeclared var(--c-accent) too", () => {
+        expect(declared).not.toContain("--c-accent")
+        const page = onCard(offTrack.replace("peer-checked:!bg-[var(--c-primary)]", "peer-checked:!bg-[var(--c-accent)]"))
+        const issues = validate(page, settings, { mode: "initial" })
+        expect(ofKind(issues, "contract-variable")).toHaveLength(1)
+        const [issue] = ofKind(issues, "switch-track")
+        const fix = suggested(issue)
+        const accent = settings.colors.accent.toUpperCase()
+        expect(fix.onColor).toBe(accent)
+        expect(contrastRatio(fix.hex, accent)).toBeGreaterThanOrEqual(2)
+        // Both messages done as they say: the fill, and the variable declared
+        const repaired = page.replace("c-muted-bg rounded-full", `${fix.swap} rounded-full`).replace("</style>", `[data-generated-ui] { --c-accent: ${accent} }\n</style>`)
+        expect(validate(repaired, settings, { mode: "initial" }).filter((found) => found.kind === "switch-track" || found.kind === "contract-variable")).toEqual([])
+    })
+
+    it("names every flagged track's fills, not only the first's, so none is left to win over the fix", () => {
+        const page = onCard(`${offTrack.replace("c-muted-bg", "bg-[var(--c-border)]")}${offTrack}`)
+        const [issue] = tracks(page)
+        expect(issue.count).toBe(2)
+        expect(issue.message).toContain(`Draw the off track in ${TINT} (#D0CFCD, 1.49:1 on the card, 3.62:1 from the on color #4F6F52) in place of its bg-[var(--c-border)] and c-muted-bg, all of them, since one left beside it can win over it`)
+        expect(tracks(page.replace("bg-[var(--c-border)] rounded-full", `${TINT} rounded-full`).replace("c-muted-bg rounded-full", `${TINT} rounded-full`))).toEqual([])
+    })
+
+    it("gives a switch on a colored band a fix of its own, and says so when nothing in the contract shows there rather than offer an outline lost on it", () => {
+        const dense = evalRequestFor("eval-2026-12-05/dense-dashboard-initial.html")
+        const style = /<style>[\s\S]*?<\/style>/.exec(readFileSync(new URL("./__fixtures__/eval-2026-12-05/dense-dashboard-initial.html", import.meta.url), "utf8"))![0]
+        const peer = (track: string, on: string) => `<label class="relative inline-flex"><input type="checkbox" class="sr-only peer"><div class="w-11 h-6 rounded-full ${track} ${on}"></div></label>`
+        // A white card's switch, and one on the primary band (#0F766E) that turns on to the pale accent
+        const page = `<div data-generated-ui>${style}<aside id="side" class="c-primary-bg p-4">${peer("bg-white/20", "peer-checked:!bg-[var(--c-accent)]")}</aside><main class="c-bg"><section id="alerts" class="c-card-bg p-6"><h2>Alerts</h2>${peer("c-muted-bg", "peer-checked:!bg-[var(--c-primary)]")}</section></main></div>`
+        const [card, band, ...others] = ofKind(validate(page, dense.contract, { mode: "initial", pageKind: "dashboard" }), "switch-track")
+        expect(others).toEqual([])
+        // The card's switch keeps the tint it would get on its own, not the outline that no fill for both forced
+        expect(card).toMatchObject({ repairable: true, key: "switch-track|faint|#F1F5F9|#FFFFFF" })
+        expect(card.message).toContain("Draw the off track in bg-[color-mix(in_srgb,var(--c-muted-foreground)_30%,var(--c-card))] (#D1D4D9, 1.49:1 on the card, 3.68:1 from the on color #0F766E)")
+        // On the band, nothing does, not even the outline (1.11:1 there): a plain warning that says what would
+        expect(band.key).toBe("switch-track|looks-on|#3F918B")
+        expect(band.repairable).toBeUndefined()
+        expect(band.message).toContain("Nothing in the contract draws an off track there that shows on the card and stands 2:1 from #5EEAD4, not even a 1px outline in the muted text color (#677180, 1.11:1 on the card)")
     })
 })
 
@@ -1228,6 +1284,72 @@ describe("prices the request never gave", () => {
         // A row of values under the bars, one per bar, in a section titled with a plan word
         expect(prices(`<div data-generated-ui><main><section><h2>Revenue by plan</h2><div class="flex items-end gap-4 h-40">${bars}</div><div class="flex justify-around"><span>$12k</span><span>$18k</span><span>$30k</span><span>$9k</span></div></section></main></div>`, { mode: "initial", pageKind: "generic" })).toEqual([])
     })
+
+    it("lets a card nearer the figure decide under a title that names records, and never takes the page's h1 for a section's title", () => {
+        const at = (body: string, pageKind: "settings" | "landing" | "generic" | "profile" = "settings", mode: "initial" | "workflow" = "workflow") => quotedFigures(prices(`<div data-generated-ui><main>${body}</main></div>`, { mode, pageKind })[0])
+        const plan = (title: string, price: string, cta = "") => `<aside class="c-card-bg p-6 rounded-xl border"><div><h3>${title}</h3><p>Office Foliage Tier</p></div><div class="t-h2">${price}</div>${cta}</aside>`
+        // A plan title, or its own Upgrade, nearer the figure than a section's Billing & usage
+        expect(at(`<section><h2>Billing &amp; usage</h2>${plan("Your plan", "$48 <span>/ month</span>", '<a href="#">Upgrade plan</a>')}</section>`)).toEqual(["$48"])
+        expect(at(`<section><h2>Billing &amp; usage</h2>${plan("Office Foliage", "$48", '<a href="#">Upgrade</a>')}</section>`)).toEqual(["$48"])
+        // The page's own h1 names the page: Subscription & invoices isn't a record's title over the plan card
+        expect(at(`<div class="mb-8"><h1>Subscription &amp; invoices</h1><p>Manage your plan.</p></div>${plan("Your plan", "$48 <span>/ month</span>")}`)).toEqual(["$48"])
+        // Nor is Plan & billing a pricing title over the payment card's charges
+        for (const title of ["Plan &amp; billing", "Subscription settings", "Membership"]) {
+            expect(at(`<div class="mb-8"><h1>${title}</h1><p>Your payment details.</p></div><div class="c-card-bg rounded-xl p-6 border"><h2>Payment method</h2><p>Visa ending in 4242</p><p>Last charged $47.10 on Nov 1</p><p>Account credit: $12.40</p><button>Update card</button></div>`), title).toEqual([])
+        }
+    })
+
+    it("takes Upgrade, Sign up and a bare Shop for selling, never Buy again", () => {
+        const at = (body: string, pageKind: "settings" | "landing" | "generic") => quotedFigures(prices(`<div data-generated-ui><main>${body}</main></div>`, { mode: pageKind === "landing" ? "initial" : "workflow", pageKind })[0])
+        expect(at('<div class="mb-8"><h1>Account settings</h1></div><aside class="c-card-bg p-6 rounded-xl"><span class="rounded-full">Active</span><h3>Office Foliage</h3><p class="t-h2">$48</p><ul><li>Up to 4 potted plants</li></ul><a href="#">Upgrade</a></aside>', "settings")).toEqual(["$48"])
+        for (const cta of ["Sign up", "Shop"]) {
+            const box = (name: string, price: string) => `<div class="c-card-bg rounded-xl p-6"><h3>${name}</h3><p class="t-h2">${price}</p><a href="#">${cta}</a></div>`
+            expect(at(`<section><h2>Ready to green your space?</h2><div class="grid grid-cols-2 gap-6">${box("Starter box", "$58")}${box("Office box", "$149")}</div></section>`, "landing"), cta).toEqual(["$58", "$149"])
+        }
+        expect(at('<section><h2>Your orders</h2><div class="c-card-bg rounded-xl p-6"><h3>Monstera</h3><p>$48</p><button>Buy again</button></div></section>', "generic")).toEqual([])
+        expect(at('<div class="c-card-bg rounded-xl p-6"><h3>Monstera</h3><p>$48</p><button>Buy again</button></div>', "generic")).toEqual([])
+    })
+
+    it("never takes a product's section or name for a record's: Pre-orders now open, bulk orders, Shop by activity, House blend #1, a log planter, a tracking collar", () => {
+        const grid = (title: string, name: string) => `<div data-generated-ui><main><section><h2>${title}</h2><div class="grid grid-cols-2 gap-6"><article class="c-card-bg rounded-xl p-6 border"><h3>${name}</h3><p class="t-h3">$29</p><button>Add to cart</button></article><article class="c-card-bg rounded-xl p-6 border"><h3>${name} large</h3><p class="t-h3">$64</p><button>Add to cart</button></article></div></section></main></div>`
+        for (const title of ["Pre-orders now open", "Corporate &amp; bulk orders", "Shop by activity"]) expect(quotedFigures(prices(grid(title, "Desk plant"), { mode: "initial", pageKind: "landing" })[0]), title).toEqual(["$29", "$64"])
+        for (const name of ["House blend #1", "Birch log planter", "GPS tracking collar"]) expect(quotedFigures(prices(grid("Our plants", name), { mode: "initial", pageKind: "landing" })[0]), name).toEqual(["$29", "$64"])
+        // Records' titles still are: Recent orders, Activity log, Order tracking, Invoice #2041
+        for (const title of ["Recent orders", "Activity log", "Order tracking", "Invoice #2041"]) {
+            expect(prices(`<div data-generated-ui><main><section><h2>${title}</h2><div class="c-card-bg rounded-xl p-6"><p>Monstera, $48 per pot</p></div></section></main></div>`, { mode: "workflow", pageKind: "generic" }), title).toEqual([])
+        }
+    })
+
+    it("reads a card's own button past its badge, its image's box and its price's own box", () => {
+        const at = (cards: string) => quotedFigures(prices(`<div data-generated-ui><main><section><h2>Bundles</h2><div class="grid grid-cols-2 gap-6">${cards}</div></section></main></div>`, { mode: "initial", pageKind: "landing" })[0])
+        expect(at('<div class="c-card-bg rounded-xl p-6 relative"><div class="absolute top-4 right-4 c-secondary-bg px-3 py-1 rounded-full">Popular</div><h3>Trio Bundle</h3><div class="c-muted-bg rounded-lg p-4"><span class="t-h2">$149</span> <span class="t-small">one-time</span></div><button>Select trio bundle</button></div><div class="c-card-bg rounded-xl p-6"><h3>Duo</h3><div class="c-muted-bg rounded-lg p-4"><span class="t-h2">$99</span></div><button>Select duo bundle</button></div>')).toEqual(["$149", "$99"])
+        const product = (name: string, price: string, badge: string) => `<div class="c-card-bg rounded-xl p-6">${badge}<div class="c-muted-bg rounded-lg p-6"><img src="https://placehold.co/200" alt=""></div><h3>${name}</h3><p>${price}</p><button>Add to cart</button></div>`
+        expect(at(`${product("Snake Plant", "$29", '<div class="c-accent-bg px-2 py-1 rounded-full">New</div>')}${product("ZZ Plant", "$64", "")}`)).toEqual(["$29", "$64"])
+    })
+
+    it("leaves a line item's price per unit alone: what was bought is counted before it", () => {
+        const at = (body: string, pageKind: "generic" | "profile") => prices(`<div data-generated-ui><main>${body}</main></div>`, { mode: "workflow", pageKind })
+        expect(at('<section class="c-card-bg p-6 rounded-xl"><h2>Thanks for your order</h2><p>2 × Snake Plant, $29 each</p><p>1 × Ceramic pot, $14 each</p><p>Total paid: $118.50</p><a href="#">Track delivery</a></section>', "generic")).toEqual([])
+        expect(at('<section class="c-card-bg p-6 rounded-xl"><h2>Thanks for your order</h2><p>Potting mix, 3 bags at $12 per bag</p><a href="#">Track delivery</a></section>', "generic")).toEqual([])
+        expect(at('<div class="c-card-bg p-6 rounded-xl"><h2>Last delivery</h2><p>12 × Snake Plant (6-inch), $21 each</p><p>Delivered Nov 6</p></div>', "profile")).toEqual([])
+        // A unit price with nothing counted before it is an offer's
+        expect(quotedFigures(at('<div class="c-card-bg p-6 rounded-xl"><h2>Potting mix</h2><p>$12 per bag</p></div>', "generic")[0])).toEqual(["$12"])
+    })
+
+    it("reads a section's title beside its Compare plans link", () => {
+        const card = (name: string, price: string) => `<div class="c-card-bg rounded-xl p-6 border"><h3>${name}</h3><p class="t-h2">${price}</p><ul><li>Two low-light plants</li></ul></div>`
+        const html = `<div data-generated-ui><main><section id="plans"><div class="flex justify-between"><div><h2>Plans for every space</h2><p>Pick a size.</p></div><a href="#">Compare plans</a></div><div class="grid md:grid-cols-3">${card("Desk", "$58")}${card("Office", "$149")}</div><div class="mt-10 text-center"><a href="#">Talk to us</a></div></section></main></div>`
+        expect(quotedFigures(prices(html, { mode: "initial", pageKind: "landing" })[0])).toEqual(["$58", "$149"])
+    })
+
+    it("stays quick with a sparkline in every row of a long listing", () => {
+        const row = (index: number) => `<tr><td>Plant ${index}</td><td>$${10 + (index % 50)}</td><td><div class="flex items-end gap-1 h-6">${[30, 60, 90].map((height) => `<div class="c-primary-bg w-1" style="height: ${height}%"></div>`).join("")}</div></td></tr>`
+        const html = `<div data-generated-ui><main><table><tbody>${Array.from({ length: 2_000 }, (_, index) => row(index)).join("")}</tbody></table></main></div>`
+        const started = performance.now()
+        expect(prices(html, { mode: "initial", pageKind: "generic" })).toEqual([])
+        // Five seconds before, each chart's labels looked for again among every row
+        expect(performance.now() - started).toBeLessThan(2_000)
+    }, 30_000)
 
     it("stays quick on a long run of digits and commas, written by the model or carried in a refine", () => {
         const run = Array.from({ length: 80_000 }, (_, index) => index % 10).join(",")
