@@ -96,14 +96,49 @@ const angle = (value: string) => {
     return amount
 }
 
+// color-mix(in srgb, A p%, B q%)'s two colors mixed as a browser mixes them: each weighted by its share
+// and its alpha, the shares made to add up to 100%, and any total under 100% taken off the alpha. A share
+// left out is what the other leaves; both left out, half each.
+const srgbMix = (inside: string): Rgba | null => {
+    const parts: string[] = []
+    let [depth, start] = [0, 0]
+    for (let at = 0; at < inside.length; at++) {
+        if (inside[at] === "(") depth++
+        else if (inside[at] === ")") depth--
+        else if (inside[at] === "," && depth === 0) {
+            parts.push(inside.slice(start, at))
+            start = at + 1
+        }
+    }
+    parts.push(inside.slice(start))
+    if (parts.length !== 2) return null
+    const sides = parts.map((part) => {
+        const share = /(?:^|\s)([\d.]+)%(?:\s|$)/.exec(part.trim())
+        return { color: parseColor(share ? part.trim().replace(share[0], " ") : part), share: share ? Number(share[1]) / 100 : null }
+    })
+    const [first, second] = sides
+    if (!first.color || !second.color) return null
+    const p = first.share ?? (second.share === null ? 0.5 : 1 - second.share)
+    const q = second.share ?? 1 - p
+    const total = p + q
+    if (!(p >= 0 && q >= 0 && total > 0)) return null
+    const [a, b] = [first.color, second.color]
+    const alpha = (a.a * p + b.a * q) / total
+    const channel = (x: number, y: number) => (alpha === 0 ? 0 : Math.round((x * a.a * p + y * b.a * q) / total / alpha))
+    return rgba(channel(a.r, b.r), channel(a.g, b.g), channel(a.b, b.b), alpha * Math.min(1, total))
+}
+
 // A CSS color value as red, green, blue (0-255) and alpha (0-1), or null when it isn't one this can
-// read (currentColor, var(), color-mix() and the like)
+// read (currentColor, var(), a color-mix() in a space other than srgb and the like)
 export const parseColor = (value: string): Rgba | null => {
     const text = value.trim().toLowerCase()
     if (!text) return null
     if (text === "transparent") return TRANSPARENT
     if (text.startsWith("#")) return fromHex(text)
     if (NAMED[text]) return fromHex(NAMED[text])
+    // An off switch track's tint: bg-[color-mix(in_srgb,var(--c-muted-foreground)_30%,var(--c-card))]
+    const mixed = /^color-mix\(\s*in\s+srgb\s*,([\s\S]+)\)$/.exec(text)
+    if (mixed) return srgbMix(mixed[1])
     const call = /^(rgba?|hsla?|oklch)\(([^()]*)\)$/.exec(text)
     if (!call) return null
     const { parts, alpha } = functionArguments(call[2])
@@ -239,6 +274,18 @@ export const tailwindColor = (name: string, variable: (name: string) => string |
     const arbitrary = /^\[(?:color:)?(.+)\]$/.exec(base)?.[1]?.replace(/_/g, " ") ?? (/^\((--[\w-]+)\)$/.exec(base) ? `var(${base.slice(1, -1)})` : null)
     if (arbitrary === null) return null
     const variableName = /^var\((--[\w-]+)(?:,\s*(.+))?\)$/.exec(arbitrary.trim())
-    const value = variableName ? variable(variableName[1]) ?? variableName[2] ?? null : arbitrary
+    const value = variableName ? variable(variableName[1]) ?? variableName[2] ?? null : withVariables(arbitrary, variable)
     return value === null ? null : withOpacity(parseColor(value))
+}
+
+// A value with each var() in it read (color-mix(in srgb, var(--c-muted-foreground) 30%, var(--c-card))
+// as the colors those hold), or null when one isn't set and has no fallback
+const withVariables = (value: string, variable: (name: string) => string | null) => {
+    let missing = false
+    const read = value.replace(/var\((--[\w-]+)(?:,\s*([^()]*))?\)/g, (_, name: string, fallback?: string) => {
+        const found = variable(name) ?? fallback?.trim() ?? null
+        if (found === null) missing = true
+        return found ?? ""
+    })
+    return missing ? null : read
 }

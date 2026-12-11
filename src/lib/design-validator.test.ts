@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import { EVAL_FIXTURES } from "../../scripts/eval-fixtures"
 import { BANNED_COPY_WORDS } from "../prompts/design"
-import { buildDesignContract } from "./design-contract"
+import { buildDesignContract, contrastRatio, luminance } from "./design-contract"
 import { BANNED_PATTERNS, errorCount, touchedBy, issueSummary, MAX_BAR_DRIFT, needsRepair, REPAIR_LIST_LIMIT, repairablePlaces, repairIsBetter, repairProblems, validate, type Issue, type ValidationContext } from "./design-validator"
 import { keepsContent, validationContextFor } from "./design-generation"
 import { buildImageManifest } from "./image-manifest"
@@ -509,21 +509,138 @@ describe("form controls", () => {
 })
 
 describe("switch tracks", () => {
-    const tracks = (html: string) => ofKind(validate(html, settings, { mode: "initial" }), "switch-track")
-    const declared = RUN4_SETTINGS_INITIAL.replace("</style>", `[data-generated-ui] { --c-primary: #4F6F52; --c-border: #DAD9D7; --c-muted-foreground: ${settings.colors.mutedForeground} }\n</style>`)
-
-    it("warns when run 4's off track barely shows on its card, with the first contract color that would show, in place of its fill", () => {
-        const [issue] = tracks(RUN4_SETTINGS_INITIAL)
-        // A warning, but one the repair is sent for
-        expect(issue).toMatchObject({ severity: "warning", repairable: true, count: 2 })
-        expect(issue.message).toMatch(/^2 switch tracks \(in \[data-node="tgl-1"\], \[data-node="tgl-2"\]\) 1\.12:1 against the card when off \(#EEEDEA on #FBFAF7\), under 1\.4:1, so the switch barely shows\. Draw the off track in bg-\[var\(--c-muted-foreground\)\] \(#[0-9A-F]{6}, \d+\.\d\d:1\) in place of its c-muted-bg, which would win over it, and add \[data-generated-ui\] \{ --c-muted-foreground: #[0-9A-F]{6} \} to the <style> block, since the page doesn't declare it\.$/)
-        // The contract's border color is too faint on this card as well (1.34:1), so no border is offered
-        expect(issue.message).not.toContain("border")
-    })
-
+    const tracks = (html: string, contract = settings) => ofKind(validate(html, contract, { mode: "initial" }), "switch-track")
+    const declared = RUN4_SETTINGS_INITIAL.replace("</style>", `[data-generated-ui] { --c-primary: #4F6F52; --c-border: #DAD9D7; --c-muted-foreground: ${settings.colors.mutedForeground}; --c-card: ${settings.colors.card} }\n</style>`)
     // A small page on run 4's contract, its variables declared, with `body` inside a card
     const onCard = (body: string) => `<div data-generated-ui>${/<style>[\s\S]*?<\/style>/.exec(declared)![0]}<div class="c-bg c-fg"><section id="plan" class="c-card-bg c-card-fg p-4">${body}</section></div></div>`
     const offTrack = '<label class="relative inline-flex"><input type="checkbox" class="peer sr-only"><div class="w-11 h-6 c-muted-bg rounded-full peer-checked:!bg-[var(--c-primary)]"><span class="sr-only">Email me</span></div></label>'
+
+    // What run 4's contract gets: 30% of its muted text color toward its card
+    const TINT = "bg-[color-mix(in_srgb,var(--c-muted-foreground)_30%,var(--c-card))]"
+    // The fix a message names: its class, its color, and how that shows on the card and against on
+    const suggested = (issue: Issue) => {
+        const [, swap, hex, card, on, onColor] = /Draw the off track in (\S+) \((#[0-9A-F]{6}), ([\d.]+):1 on the card, ([\d.]+):1 from the on color (#[0-9A-F]{6})\)/.exec(issue.message)!
+        return { swap, hex, card: Number(card), on: Number(on), onColor }
+    }
+    // How far a color's channels spread: under a tenth, it's a gray
+    const spread = (hex: string) => {
+        const channels = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255)
+        return Math.max(...channels) - Math.min(...channels)
+    }
+
+    it("on run 4's settings, draws the off track in a 25-30% tint of the muted text color: 1.4:1 on the card, 2:1 from the on color, never the muted color itself", () => {
+        const [issue] = tracks(RUN4_SETTINGS_INITIAL)
+        // A warning, but one the repair is sent for
+        expect(issue).toMatchObject({ severity: "warning", repairable: true, count: 2, key: "switch-track|faint|#EEEDEA|#FBFAF7" })
+        expect(issue.message).toMatch(/^2 switch tracks \(in \[data-node="tgl-1"\], \[data-node="tgl-2"\]\) 1\.12:1 against the card when off \(#EEEDEA on #FBFAF7\), under 1\.4:1, so the switch barely shows\. Draw the off track in /)
+        const fix = suggested(issue)
+        const share = Number(/^bg-\[color-mix\(in_srgb,var\(--c-muted-foreground\)_(\d+)%,var\(--c-card\)\)\]$/.exec(fix.swap)![1])
+        expect(share).toBeGreaterThanOrEqual(25)
+        expect(share).toBeLessThanOrEqual(30)
+        expect(fix).toMatchObject({ hex: "#D0CFCD", onColor: "#4F6F52" })
+        expect(contrastRatio(fix.hex, "#FBFAF7")).toBeGreaterThanOrEqual(1.4)
+        expect(contrastRatio(fix.hex, "#4F6F52")).toBeGreaterThanOrEqual(2)
+        // The muted text color at full strength shows on the card, but is the on color's tone (1.05:1)
+        expect(fix.hex).not.toBe(settings.colors.mutedForeground.toUpperCase())
+        expect(contrastRatio(settings.colors.mutedForeground, "#4F6F52")).toBeLessThan(2)
+        // In place of its fill, with both of the tint's variables declared
+        expect(issue.message).toMatch(/ in place of its c-muted-bg, which would win over it, and add \[data-generated-ui\] \{ --c-muted-foreground: #6B6A6B; --c-card: #FBFAF7 \} to the <style> block, since the page doesn't declare them\.$/)
+        // The contract's border color is too faint on this card (1.35:1) to offer a border
+        expect(issue.message).not.toContain("1px border")
+    })
+
+    it("on a white card, takes run 4's border color, which reaches 1.4:1 there (1.41:1): the first neutral that does both", () => {
+        const [issue] = tracks(onCard(offTrack).replace('class="c-card-bg c-card-fg p-4"', 'class="bg-white c-card-fg p-4"'))
+        expect(issue.key).toBe("switch-track|faint|#EEEDEA|#FFFFFF")
+        const fix = suggested(issue)
+        expect(fix.swap).toBe("bg-[var(--c-border)]")
+        expect(fix.card).toBeCloseTo(1.41, 2)
+        expect(fix.on).toBeGreaterThanOrEqual(2)
+    })
+
+    it("goes darker than on when the on color is itself pale on the card (#5EEAD4 on white, 1.48:1)", () => {
+        const pale = { ...settings, colors: { ...settings.colors, primary: "#5EEAD4", card: "#FFFFFF" } }
+        const style = /<style>[\s\S]*?<\/style>/.exec(RUN4_SETTINGS_INITIAL)![0].replace("</style>", "[data-generated-ui] { --c-primary: #5EEAD4; --c-muted-foreground: #6B6A6B; --c-card: #FFFFFF }\n</style>")
+        const html = `<div data-generated-ui>${style}<div class="c-bg c-fg"><section id="alerts" class="bg-white p-4"><label class="relative inline-flex"><input type="checkbox" class="peer sr-only"><div class="w-11 h-6 c-muted-bg rounded-full peer-checked:!bg-[var(--c-primary)]"><span class="sr-only">Email me</span></div></label></section></div></div>`
+        expect(contrastRatio("#5EEAD4", "#FFFFFF")).toBeLessThan(2)
+        const [issue] = tracks(html, pale)
+        const fix = suggested(issue)
+        expect(fix.onColor).toBe("#5EEAD4")
+        expect(luminance(fix.hex)).toBeLessThan(luminance("#5EEAD4"))
+        expect(contrastRatio(fix.hex, "#FFFFFF")).toBeGreaterThanOrEqual(1.4)
+        expect(contrastRatio(fix.hex, "#5EEAD4")).toBeGreaterThanOrEqual(2)
+        // Done as it says, the track shows and looks off
+        expect(tracks(html.replace("w-11 h-6 c-muted-bg", `w-11 h-6 ${fix.swap}`), pale)).toEqual([])
+    })
+
+    it.each(["eval-2026-12-04/workflow-settings.html", "eval-2026-12-04b/workflow-settings.html"])("%s: a gray or a gray tint for the off track, never the contract's green secondary", (page) => {
+        const html = readFileSync(new URL(`./__fixtures__/${page}`, import.meta.url), "utf8")
+        const request = evalRequestFor(page)
+        expect([request.contract.colors.secondary, request.contract.colors.primary].map((hex) => hex.toUpperCase())).toEqual(["#5F9873", "#C58066"])
+        const [issue] = ofKind(validate(html, request.contract, validationContextFor(request)), "switch-track")
+        // Its tracks are faint on the warm card, not "on": a warm near-white isn't a color
+        expect(issue.key).toBe("switch-track|faint|#E0D4C8|#E3D6C9")
+        const fix = suggested(issue)
+        expect(fix.swap).toMatch(/^bg-\[(?:var\(--c-(?:border|input|muted-foreground)\)|color-mix\(in_srgb,var\(--c-muted-foreground\)_\d+%,var\(--c-card\)\))\]$/)
+        expect(fix.hex).not.toBe("#5F9873")
+        expect(spread(fix.hex)).toBeLessThan(0.1)
+        expect(fix.card).toBeGreaterThanOrEqual(1.4)
+        expect(fix.on).toBeGreaterThanOrEqual(2)
+        expect(fix.onColor).toBe("#C58066")
+    })
+
+    it("flags a track painted the muted text color (#6B6A6B) beside its on color #4F6F52: off and on look alike", () => {
+        const track = (classes: string) => onCard(`<label class="relative inline-flex"><input type="checkbox" class="peer sr-only"><div class="w-11 h-6 ${classes} rounded-full peer-checked:!bg-[var(--c-primary)]"></div></label>`)
+        const [issue] = tracks(track("bg-[var(--c-muted-foreground)]"))
+        expect(issue).toMatchObject({ severity: "warning", repairable: true, count: 1, key: "switch-track|alike|#6B6A6B|#4F6F52" })
+        expect(issue.message).toMatch(/^1 switch track \(in .+?\) #6B6A6B when off and #4F6F52 when on, 1\.05:1 apart, under 2:1, so off and on look alike\. Draw the off track in bg-\[color-mix\(in_srgb,var\(--c-muted-foreground\)_30%,var\(--c-card\)\)\] \(#D0CFCD, 1\.49:1 on the card, 3\.62:1 from the on color #4F6F52\) in place of its bg-\[var\(--c-muted-foreground\)\], declared on \[data-generated-ui\]\.$/)
+        // Done as it says, it shows and looks off
+        expect(tracks(track(TINT))).toEqual([])
+    })
+
+    it("flags an off track drawn in the primary, or in a color rather than a gray: the off switch looks on", () => {
+        const roleSwitch = (classes: string) => onCard(`<button type="button" role="switch" aria-checked="false" class="h-6 w-11 rounded-full ${classes}"></button>`)
+        const [primary] = tracks(roleSwitch("bg-[var(--c-primary)]"))
+        expect(primary).toMatchObject({ repairable: true, key: "switch-track|looks-on|#4F6F52" })
+        expect(primary.message).toMatch(/ #4F6F52 when off, the primary color, so the off switch looks on\. Draw the off track in bg-\[color-mix\(in_srgb,var\(--c-muted-foreground\)_30%,var\(--c-card\)\)\] /)
+        const [green] = tracks(roleSwitch("bg-[#5F9873]"))
+        expect(green.message).toMatch(/ #5F9873 when off, a color, not a gray, so the off switch looks on\./)
+        // A light cool gray isn't a color, though its HSL saturation is 27%: slate-300 shows (1.42:1) and looks off
+        expect(contrastRatio("#CBD5E1", "#FBFAF7")).toBeGreaterThanOrEqual(1.4)
+        expect(tracks(roleSwitch("bg-[#CBD5E1]"))).toEqual([])
+    })
+
+    it("counts a track's border only when it shows on the card: 1.2:1 doesn't, 1.4:1 does", () => {
+        const withBorder = (color: string) => declared.replaceAll('class="w-11 h-6 c-muted-bg', `class="w-11 h-6 c-muted-bg border !border-[${color}]`)
+        expect(contrastRatio("#E6E5E2", "#FBFAF7")).toBeCloseTo(1.2, 1)
+        expect(tracks(withBorder("#E6E5E2"))).toHaveLength(1)
+        expect(contrastRatio("#D0CFCD", "#FBFAF7")).toBeGreaterThanOrEqual(1.4)
+        expect(tracks(withBorder("#D0CFCD"))).toEqual([])
+    })
+
+    it("treats the tint, a color-mix of two contract variables, as the contract's own once both are declared", () => {
+        const fixed = declared.replaceAll('class="w-11 h-6 c-muted-bg', `class="w-11 h-6 ${TINT}`)
+        const issues = validate(fixed, settings, { mode: "initial" })
+        expect(ofKind(issues, "color").filter((issue) => issue.message.includes("color-mix"))).toEqual([])
+        expect(ofKind(issues, "contract-variable")).toEqual([])
+        expect(ofKind(issues, "switch-track")).toEqual([])
+        // Without --c-card declared it paints nothing, and the check says what to declare
+        const [missing] = ofKind(validate(fixed.replace(/; --c-card: #[0-9A-Fa-f]{6}/, ""), settings, { mode: "initial" }), "contract-variable")
+        expect(missing.message).toMatch(/--c-card: #FBFAF7/i)
+    })
+
+    it("falls back to a card-colored track with a 1px outline in the muted text color when no fill does both", () => {
+        // A gray on color #B0B0B0 on white leaves no room between them for 1.4:1 and 2:1, and the muted
+        // text color #808080 is too close to it (1.82:1) to go darker
+        const gray = { ...settings, colors: { ...settings.colors, primary: "#B0B0B0", card: "#FFFFFF", mutedForeground: "#808080", border: "#E5E5E5", input: "#E5E5E5" } }
+        const style = /<style>[\s\S]*?<\/style>/.exec(RUN4_SETTINGS_INITIAL)![0].replace("</style>", "[data-generated-ui] { --c-primary: #B0B0B0; --c-muted-foreground: #808080; --c-card: #FFFFFF }\n</style>")
+        const html = `<div data-generated-ui>${style}<div class="c-bg c-fg"><section id="alerts" class="bg-white p-4"><label class="relative inline-flex"><input type="checkbox" class="peer sr-only"><div class="w-11 h-6 c-muted-bg c-border rounded-full peer-checked:!bg-[var(--c-primary)]"></div></label></section></div></div>`
+        const [issue] = tracks(html, gray)
+        expect(issue.repairable).toBe(true)
+        expect(issue.message).toMatch(/Draw the off track in bg-\[var\(--c-card\)\] \(#FFFFFF, the card's own color, so the outline shows where the switch is: nothing in the contract fills a track that shows on the card and stands 2:1 from #B0B0B0\) in place of its c-muted-bg, which would win over it, with a 1px outline: border !border-\[var\(--c-muted-foreground\)\] \(#808080, \d+\.\d\d:1 on the card\), declared on \[data-generated-ui\]\.$/)
+        // Done as it says, the outline shows where the switch is (the ! wins over its c-border)
+        expect(tracks(html.replace("w-11 h-6 c-muted-bg", "w-11 h-6 bg-[var(--c-card)] border !border-[var(--c-muted-foreground)]"), gray)).toEqual([])
+    })
 
     it("passes what turns on like a switch but isn't one: radio cards, a filter chip, a custom checkbox or radio dot", () => {
         // A real off switch on this card, its sr-only label inside it, as the control
@@ -550,33 +667,37 @@ describe("switch tracks", () => {
     it("changes a fill the page's own CSS or an inline style sets where it's set, and doesn't send it to the repair", () => {
         const fromRule = onCard('<style>[data-generated-ui] .switch-track { background-color: #EEEDEA }</style><button type="button" role="switch" aria-checked="false" class="switch-track h-6 w-11 rounded-full"></button>')
         const [rule] = tracks(fromRule)
-        expect(rule.message).toMatch(/Draw the off track in var\(--c-muted-foreground\) \(#[0-9A-F]{6}, \d+\.\d\d:1\): its fill comes from the page's own CSS or an inline style, so change it there, since a class beside it would lose, declared on \[data-generated-ui\]\.$/)
+        expect(rule.message).toMatch(/Draw the off track in color-mix\(in srgb, var\(--c-muted-foreground\) 30%, var\(--c-card\)\) \(#D0CFCD, 1\.49:1 on the card, 3\.62:1 from the on color #4F6F52\): its fill comes from the page's own CSS or an inline style, so change it there, since a class beside it would lose, declared on \[data-generated-ui\]\.$/)
         // No class swap fixes it in place, and this contract's border color is too faint to offer a border
         expect(rule.repairable).toBeUndefined()
         const [inline] = tracks(onCard('<button type="button" role="switch" aria-checked="false" class="h-6 w-11 rounded-full" style="background-color: #EEEDEA"></button>'))
         expect(inline.message).toContain("its fill comes from the page's own CSS or an inline style")
         // A class added beside the rule loses, and isn't then named as the track's fill
-        const [after] = tracks(fromRule.replace('class="switch-track', 'class="switch-track bg-[var(--c-muted-foreground)]'))
+        const [after] = tracks(fromRule.replace('class="switch-track', `class="switch-track ${TINT}`))
         expect(after.message).toContain("its fill comes from the page's own CSS or an inline style")
         // A track with no fill of its own takes the class as it is
         const [bare] = tracks(onCard('<button type="button" role="switch" aria-checked="false" class="h-6 w-11 rounded-full"></button>'))
         expect(bare).toMatchObject({ repairable: true })
-        expect(bare.message).toMatch(/Draw the off track in bg-\[var\(--c-muted-foreground\)\] \(#[0-9A-F]{6}, \d+\.\d\d:1\), declared on \[data-generated-ui\]\.$/)
+        expect(bare.message).toMatch(/Draw the off track in bg-\[color-mix\(in_srgb,var\(--c-muted-foreground\)_30%,var\(--c-card\)\)\] \(#D0CFCD, 1\.49:1 on the card, 3\.62:1 from the on color #4F6F52\), declared on \[data-generated-ui\]\.$/)
     })
 
     it("offers a 1px border too when the contract's border color shows on the card", () => {
+        // #9A9893 shows on the card (2.98:1) but is too close to the on color (1.96:1) to fill the track
         const darkBorder = { ...settings, colors: { ...settings.colors, border: "#9A9893" } }
         const [issue] = ofKind(validate(RUN4_SETTINGS_INITIAL, darkBorder, { mode: "initial" }), "switch-track")
-        expect(issue.message).toMatch(/in place of its c-muted-bg, which would win over it, and add \[data-generated-ui\] \{ --c-[a-z-]+: #[0-9A-F]{6} \} to the <style> block, since the page doesn't declare it\. Or keep its fill and give it a 1px border: border c-border \(#9A9893, \d+\.\d\d:1\)\.$/)
+        expect(suggested(issue).swap).toBe(TINT)
+        expect(issue.message).toMatch(/in place of its c-muted-bg, which would win over it, and add \[data-generated-ui\] \{ --c-muted-foreground: #6B6A6B; --c-card: #FBFAF7 \} to the <style> block, since the page doesn't declare them\. Or keep its fill and give it a 1px border: border border-\[var\(--c-border\)\] \(#9A9893, \d+\.\d\d:1\)\.$/)
     })
 
-    it("passes a track whose fill or border shows on the card, and not one whose border is as faint as its fill", () => {
-        // Its tracks already carry c-border, but that color is 1.34:1 on this card: a width alone doesn't do
+    it("passes a track whose fill or border shows on the card and looks off, and not one whose border is as faint as its fill", () => {
+        // Its tracks already carry c-border, but that color is 1.35:1 on this card: a width alone doesn't do
         expect(tracks(declared.replaceAll('class="w-11 h-6 c-muted-bg', 'class="w-11 h-6 c-muted-bg border'))).toHaveLength(1)
         // A border in a color that shows does, here an important one over the c-border it keeps
         expect(tracks(declared.replaceAll('class="w-11 h-6 c-muted-bg', 'class="w-11 h-6 c-muted-bg border !border-[var(--c-muted-foreground)]'))).toEqual([])
-        expect(tracks(declared.replaceAll('class="w-11 h-6 c-muted-bg', 'class="w-11 h-6 bg-[var(--c-muted-foreground)]'))).toEqual([])
-        // The contract's border color alone is too faint on this card (1.34:1)
+        expect(tracks(declared.replaceAll('class="w-11 h-6 c-muted-bg', `class="w-11 h-6 ${TINT}`))).toEqual([])
+        // The muted text color shows on the card (5.16:1), but off and on look alike (1.05:1)
+        expect(tracks(declared.replaceAll('class="w-11 h-6 c-muted-bg', 'class="w-11 h-6 bg-[var(--c-muted-foreground)]')).map((issue) => issue.key)).toEqual(["switch-track|alike|#6B6A6B|#4F6F52"])
+        // The contract's border color alone is too faint on this card (1.35:1)
         expect(tracks(declared.replaceAll('class="w-11 h-6 c-muted-bg', 'class="w-11 h-6 bg-[var(--c-border)]'))).toHaveLength(1)
         // A border the element's own .c-* fill can't beat: c-border wins over a layered border color
         expect(tracks(declared.replaceAll('class="w-11 h-6 c-muted-bg', 'class="w-11 h-6 c-muted-bg border border-[var(--c-muted-foreground)]'))).toHaveLength(1)
@@ -584,13 +705,13 @@ describe("switch tracks", () => {
 
     it("names every fill to replace, since bg-white comes after bg-[…] in Tailwind's layer, and reads the track as Tailwind draws it", () => {
         const [both] = tracks(onCard('<label class="relative inline-flex"><input type="checkbox" class="peer sr-only"><div class="w-11 h-6 bg-white c-secondary-bg rounded-full peer-checked:!bg-[var(--c-primary)]"></div></label>'))
-        expect(both.message).toMatch(/Draw the off track in bg-\[var\(--c-muted-foreground\)\] \(#[0-9A-F]{6}, \d+\.\d\d:1\) in place of its bg-white and c-secondary-bg, all of them, since one left beside it can win over it, declared on \[data-generated-ui\]\./)
-        // Done as the old message said, only the c-* fill replaced: bg-white still wins, whatever the class order
-        for (const classes of ["bg-white bg-[var(--c-muted-foreground)]", "bg-[var(--c-muted-foreground)] bg-white", "bg-transparent bg-[var(--c-muted-foreground)]"]) {
+        expect(both.message).toMatch(/Draw the off track in bg-\[color-mix\(in_srgb,var\(--c-muted-foreground\)_30%,var\(--c-card\)\)\] \(#D0CFCD, 1\.49:1 on the card, 3\.62:1 from the on color #4F6F52\) in place of its bg-white and c-secondary-bg, all of them, since one left beside it can win over it, declared on \[data-generated-ui\]\./)
+        // Done as an old message said, only the c-* fill replaced: bg-white still wins, whatever the class order
+        for (const classes of [`bg-white ${TINT}`, `${TINT} bg-white`, `bg-transparent ${TINT}`]) {
             expect(tracks(onCard(`<label class="relative inline-flex"><input type="checkbox" class="peer sr-only"><div class="w-11 h-6 ${classes} rounded-full peer-checked:!bg-[var(--c-primary)]"></div></label>`))).toHaveLength(1)
         }
         // Done as the new one says, it shows
-        expect(tracks(onCard('<label class="relative inline-flex"><input type="checkbox" class="peer sr-only"><div class="w-11 h-6 bg-[var(--c-muted-foreground)] rounded-full peer-checked:!bg-[var(--c-primary)]"></div></label>'))).toEqual([])
+        expect(tracks(onCard(`<label class="relative inline-flex"><input type="checkbox" class="peer sr-only"><div class="w-11 h-6 ${TINT} rounded-full peer-checked:!bg-[var(--c-primary)]"></div></label>`))).toEqual([])
     })
 
     it("passes a role=\"switch\" row that holds its label beside a track that shows", () => {
@@ -608,13 +729,15 @@ describe("switch tracks", () => {
         const html = `<div data-generated-ui>${/<style>[\s\S]*?<\/style>/.exec(declared)![0]}<div class="c-bg c-fg"><section id="prefs" class="c-card-bg p-4">${track}</section><section id="privacy" class="c-muted-bg p-4">${track}</section></div></div>`
         const [issue] = ofKind(validate(html, pale, { mode: "initial" }), "switch-track")
         expect(issue.count).toBe(2)
-        const [, color, ratio] = /Draw the off track in (\S+) \(#[0-9A-F]{6}, ([\d.]+):1\)/.exec(issue.message)!
-        expect(color).toBe("bg-[var(--c-muted-foreground)]")
-        expect(Number(ratio)).toBeGreaterThanOrEqual(1.4)
+        // A tint of the muted text color, as strong as the muted panel needs
+        const fix = suggested(issue)
+        expect(fix.swap).toMatch(/^bg-\[color-mix\(in_srgb,var\(--c-muted-foreground\)_\d+%,var\(--c-card\)\)\]$/)
+        expect(fix.card).toBeGreaterThanOrEqual(1.4)
+        expect(contrastRatio(fix.hex, "#EEEDEA")).toBeGreaterThanOrEqual(1.4)
         // Nor is the border offered, which wouldn't show on the muted panel
         expect(issue.message).not.toContain("1px border")
-        // Done as it says, neither track is faint
-        expect(ofKind(validate(html.replaceAll("w-11 h-6 c-secondary-bg", "w-11 h-6 bg-[var(--c-muted-foreground)]"), pale, { mode: "initial" }), "switch-track")).toEqual([])
+        // Done as it says, neither track is flagged
+        expect(ofKind(validate(html.replaceAll("w-11 h-6 c-secondary-bg", `w-11 h-6 ${fix.swap}`), pale, { mode: "initial" }), "switch-track")).toEqual([])
     })
 
     it("changes a track that the page's own CSS makes transparent where it's set: a class beside it can't paint", () => {

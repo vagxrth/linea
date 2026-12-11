@@ -101,15 +101,16 @@ describe("the validator over every page the live evals kept", () => {
 })
 
 // What the repair is asked to do for the warnings it's sent for, done by hand from their messages: each
-// swap a gray hairline's message names, and the off tracks' fill replaced with the color their message
-// names. A contract variable the page then uses but never declared gets its declaration.
+// swap a gray hairline's message names, and the off tracks' fill replaced with the fill their message
+// names (with its outline, when it names one). A contract variable the page then uses but never declared
+// gets its declaration.
 const applySuggestedFixes = (html: string, issues: Issue[], contract: DesignContract) => {
     let page = html
     const swap = (from: string, to: string, onlyTracks: boolean) => {
         page = page.replace(/class="([^"]*)"/g, (whole, list: string) => {
             const classes = list.split(/\s+/)
             if (!classes.includes(from) || (onlyTracks && !classes.some((name) => /(^|:)peer-checked:!?(bg-|c-)/.test(name)))) return whole
-            return `class="${classes.map((name) => (name === from ? to : name)).filter(Boolean).join(" ")}"`
+            return `class="${classes.flatMap((name) => (name === from ? to.split(" ") : [name])).filter(Boolean).join(" ")}"`
         })
     }
     for (const issue of issues.filter((found) => found.repairable)) {
@@ -118,9 +119,10 @@ const applySuggestedFixes = (html: string, issues: Issue[], contract: DesignCont
         if (issue.kind === "switch-track") {
             // Its fills, one or several ("in place of its bg-white and c-secondary-bg, all of them"): the new
             // color takes the first's place, and the others go
-            const [, to, list] = /Draw the off track in (\S+) \([^)]*\) in place of its (.+?)(?:, which|, all of them|, declared|, and add|\.)/.exec(issue.message)!
+            const [, fill, list] = /Draw the off track in (\S+) \([^)]*\) in place of its (.+?)(?:, which|, all of them|, with a 1px outline|, declared|, and add|\.)/.exec(issue.message)!
+            const outline = /, with a 1px outline: (.+?) \(/.exec(issue.message)?.[1]
             const [first, ...rest] = list.split(/, | and /)
-            swap(first, to, true)
+            swap(first, outline ? `${fill} ${outline}` : fill, true)
             for (const fill of rest) swap(fill, "", true)
         }
     }
@@ -148,11 +150,13 @@ describe("the warnings the repair is sent for, on the settings pages of runs 5, 
         const before = validate(html, request.contract, context)
         expect(errorCount(before)).toBe(0)
         expect(needsRepair(before)).toBe(true)
-        // Each page's tracks are faint, and the color named for them clears 1.4:1 on its card
+        // Each page's tracks are faint, and the color named for them clears 1.4:1 on its card and stands
+        // 2:1 from the color the track turns on to
         const [track] = before.filter((issue) => issue.kind === "switch-track")
         expect(track.repairable).toBe(true)
-        const [, ratio] = /Draw the off track in \S+ \(#[0-9A-F]{6}, ([\d.]+):1/.exec(track.message)!
-        expect(Number(ratio)).toBeGreaterThanOrEqual(1.4)
+        const [, onCard, fromOn] = /Draw the off track in \S+ \(#[0-9A-F]{6}, ([\d.]+):1 on the card, ([\d.]+):1 from the on color/.exec(track.message)!
+        expect(Number(onCard)).toBeGreaterThanOrEqual(1.4)
+        expect(Number(fromOn)).toBeGreaterThanOrEqual(2)
 
         const fixed = applySuggestedFixes(html, before, request.contract)
         const after = validate(fixed, request.contract, context)

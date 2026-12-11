@@ -51,6 +51,21 @@ describe("parseColor", () => {
         for (const value of ["currentColor", "var(--brand)", "color-mix(in oklab, red, blue)", "inherit", "#12345", "nonsense"]) expect(parseColor(value), value).toBeNull()
     })
 
+    it("mixes two colors in srgb as a browser does, for an off switch track's tint", () => {
+        expect(hex("color-mix(in srgb, #6B6A6B 30%, #FBFAF7)")).toBe("#D0CFCD")
+        expect(hex("color-mix(in srgb,#6b6a6b 30%,#fbfaf7)")).toBe("#D0CFCD")
+        // A share left out is what the other leaves; both left out, half each
+        expect(hex("color-mix(in srgb, #000000, #FFFFFF 25%)")).toBe("#404040")
+        expect(hex("color-mix(in srgb, black, white)")).toBe("#808080")
+        expect(hex("color-mix(in srgb, rgb(0 0 0) 40%, #FFFFFF)")).toBe("#999999")
+        // Shares under 100% in all are taken off the alpha
+        expect(parseColor("color-mix(in srgb, #FF0000 40%, #0000FF 40%)")).toEqual({ r: 128, g: 0, b: 128, a: 0.8 })
+        // A see-through color counts for less of the mix
+        expect(parseColor("color-mix(in srgb, transparent, #FFFFFF)")).toEqual({ r: 255, g: 255, b: 255, a: 0.5 })
+        // Not srgb, not two colors, or a color it can't read
+        for (const value of ["color-mix(in oklab, #000, #fff)", "color-mix(in srgb, #000)", "color-mix(in srgb, var(--x) 30%, #fff)", "color-mix(in srgb, #000 120%, #fff)"]) expect(parseColor(value), value).toBeNull()
+    })
+
     it("converts OKLCH as Tailwind's own sRGB fallbacks have it", () => {
         expect(toHex(oklchToRgb(1, 0, 0))).toBe("#FFFFFF")
         expect(toHex(oklchToRgb(0, 0, 0))).toBe("#000000")
@@ -63,6 +78,17 @@ describe("parseColor", () => {
 })
 
 describe("tailwindColor", () => {
+    it("reads the variables inside an arbitrary color-mix(), and nothing when one isn't set", () => {
+        const variables: Record<string, string> = { "--c-muted-foreground": "#6B6A6B", "--c-card": "#FBFAF7" }
+        const tint = "[color-mix(in_srgb,var(--c-muted-foreground)_30%,var(--c-card))]"
+        expect(toHex(tailwindColor(tint, (name) => variables[name] ?? null)!.color)).toBe("#D0CFCD")
+        expect(tailwindColor(tint, (name) => (name === "--c-card" ? "#FBFAF7" : null))).toBeNull()
+        // Unread, as the check for colors off the palette reads classes: a mix of the contract's variables
+        expect(tailwindColor(tint)).toBeNull()
+        // A fallback stands in for a variable that isn't set
+        expect(toHex(tailwindColor("[color-mix(in_srgb,var(--c-x,#000000)_50%,#FFFFFF)]")!.color)).toBe("#808080")
+    })
+
     it("resolves palette, white and black, with an opacity", () => {
         expect(toHex(tailwindColor("red-500")!.color)).toBe("#FB2C36")
         expect(toHex(tailwindColor("green-100")!.color)).toBe("#DCFCE7")
