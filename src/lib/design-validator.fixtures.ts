@@ -130,14 +130,26 @@ export const EVAL_RUN_DIRECTORIES = [
     "eval-2026-12-05", // run 6b
 ]
 
-const fixturePage = (path: string) => readFileSync(new URL(`./__fixtures__/${path}`, import.meta.url), "utf8")
+const FIXTURES = new URL("./__fixtures__/", import.meta.url)
+
+const fixturePage = (path: string) => readFileSync(new URL(path, FIXTURES), "utf8")
+
+// The files in a folder, sorted, without its dotfiles (a Finder .DS_Store, a ._ copy)
+export const visibleFiles = (folder: URL) => readdirSync(folder).filter((file) => !file.startsWith(".")).sort()
+
+// The run folders under a fixtures folder: subfolders holding at least one file that isn't a dotfile, so
+// one left with nothing but a Finder .DS_Store doesn't count
+export const runFolders = (root: URL = FIXTURES) =>
+    readdirSync(root, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory() && !entry.name.startsWith(".") && visibleFiles(new URL(`${entry.name}/`, root)).length > 0)
+        .map((entry) => entry.name)
+        .sort()
 
 // Every page the runs kept, as directory/file, the .first ones (a design before its repair) included
 export const evalPagePaths = () =>
     EVAL_RUN_DIRECTORIES.flatMap((directory) =>
-        readdirSync(new URL(`./__fixtures__/${directory}/`, import.meta.url))
+        visibleFiles(new URL(`${directory}/`, FIXTURES))
             .filter((file) => file.endsWith(".html"))
-            .sort()
             .map((file) => `${directory}/${file}`),
     )
 

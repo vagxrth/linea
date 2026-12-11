@@ -80,6 +80,12 @@ document.getElementById("result").textContent = JSON.stringify(result)
     return JSON.parse(json.replace(/&quot;/g, '"').replace(/&amp;/g, "&"))
 }
 
+// A computed color as rgb(): Chrome writes what a color-mix() makes as color(srgb r g b), in fractions
+const asRgb = (value: string) => {
+    const srgb = /^color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)\)$/.exec(value)
+    return srgb ? `rgb(${srgb.slice(1, 4).map((part) => Math.round(Number(part) * 255)).join(", ")})` : value
+}
+
 // Run 4's settings, with its contract's colors as variables, the way the prompt now asks
 const PRIMARY = "rgb(79, 111, 82)"
 const MUTED = "rgb(238, 237, 234)"
@@ -106,6 +112,14 @@ describe.skipIf(!chrome)("switches as the design's frame paints them (headless C
         const html = withVariables(RUN4_SETTINGS_INITIAL).replace("</style>", ".peer:checked ~ .peer-checked\\:c-primary-bg { background-color: var(--c-primary); }\n</style>")
         const switches = await renderSwitches(html)
         expect(SWITCHES.map((id) => switches[id])).toEqual([{ checked: true, track: PRIMARY }, { checked: false, track: MUTED }])
+    }, 90_000)
+
+    it("the off track's tint, a color-mix of two contract variables, paints the color the check reads (#D0CFCD), and on stays primary", async () => {
+        const tint = "bg-[color-mix(in_srgb,var(--c-muted-foreground)_30%,var(--c-card))]"
+        const html = withVariables(RUN4_SETTINGS_INITIAL.replaceAll("peer-checked:c-primary-bg", "peer-checked:!bg-[var(--c-primary)]").replaceAll("w-11 h-6 c-muted-bg", `w-11 h-6 ${tint}`))
+            .replace("</style>", "[data-generated-ui] { --c-muted-foreground: #6B6A6B; --c-card: #FBFAF7 }\n</style>")
+        const switches = await renderSwitches(html)
+        expect(SWITCHES.map((id) => ({ ...switches[id], track: asRgb(switches[id].track) }))).toEqual([{ checked: true, track: PRIMARY }, { checked: false, track: "rgb(208, 207, 205)" }])
     }, 90_000)
 
     it("but the ! fix without the variable declared paints nothing either", async () => {

@@ -10,8 +10,12 @@
 //                                           app's key. Initial, workflow and refine rounds: a design is
 //                                           one model call, plus up to two to retry it (if it stops
 //                                           early, or the provider fails it with a 503, 429, 5xx,
-//                                           network error or no output) and one to repair it. The SDK
-//                                           retries nothing; every HTTP request counts against the cap.
+//                                           network error or no output, or a call goes 75s without
+//                                           sending anything, or is still streaming at 150s, and is
+//                                           aborted) and one to repair it, and one more to retry a
+//                                           repair the provider fails, if the cap has room. The SDK
+//                                           retries nothing; every HTTP request counts against the cap,
+//                                           a timed-out one too.
 //                                           Every call is logged with its route, fixture, run, attempt,
 //                                           finish reason and, for a failed call, its reason, and
 //                                           every design with the validator's issues before and after.
@@ -40,12 +44,14 @@ import {
     type DesignRequest,
 } from "@/lib/design-request"
 import { finalDesign, REPLACEMENT_MARK, RESTART_MARK } from "@/lib/design-stream"
-import { errorCount, issueSummary, type Issue } from "@/lib/design-validator"
+import { errorCount, issueSummary, needsRepair, type Issue } from "@/lib/design-validator"
 import { buildImageManifest, designHtmlForPrompt, type ImageManifest } from "@/lib/image-manifest"
 import { outlineImageSlots, truncateOutline } from "@/lib/wireframe-outline"
 import { EVAL_FIXTURES, type EvalFixture } from "./eval-fixtures"
 
-// A design is at most four calls: the design, two retries if it stops early, and one repair
+// The calls planned for a design: the design, two retries if it stops early or the provider fails it,
+// and one repair. A repair the provider fails gets one more call only if the cap has room, so it isn't
+// planned for: the cap, not this count, is what a run can't pass.
 const CALLS_PER_DESIGN = 4
 const MAX_REPEAT = 5
 // The most model calls a live run makes, unless --cap says otherwise, and the most --cap allows
@@ -87,12 +93,12 @@ const option = (args: string[], name: string) => {
 // --- Live runs ----------------------------------------------------------------------------------
 
 // What a design's check and repair came to, for the eval's log and totals: a kept repair that still has
-// errors is "residual" (better, not done; there's no second repair), and a repair the cap left no room
-// for is "not-made (cap)"
+// errors, or warnings the repair is sent for, is "residual" (better, not done; there's no second
+// repair), and a repair the cap left no room for is "not-made (cap)"
 export const repairOutcome = (check: CheckReport | null, repairFits: boolean) => {
     const before = check?.before ?? []
     const after = check?.repair === "kept" ? check.after ?? [] : before
-    const residual = check?.repair === "kept" && errorCount(after) > 0
+    const residual = check?.repair === "kept" && needsRepair(after)
     const outcome: Outcome["repair"] = residual ? "residual" : check?.repair ?? "not-needed"
     const shown = residual ? "residual" : check?.repair === "not-sent" && !repairFits ? "not-made (cap)" : check?.repair
     return { before, after, residual, outcome, shown }
@@ -104,7 +110,7 @@ export const livePlan = (fixtures: number, repeat: number, cap: number) => {
     const designsPerRun = fixtures * 2 + 3
     const designs = designsPerRun * repeat
     return `Planned: ${designs} designs (${designsPerRun} a run × ${repeat} run${repeat === 1 ? "" : "s"}: initial, then workflow, then refine), one model call each, plus up to two retries and one repair: ` +
-        `${designs} to ${designs * CALLS_PER_DESIGN} calls. Cap: ${cap}, so at most ${Math.min(cap, designs * CALLS_PER_DESIGN)} calls are made` +
+        `${designs} to ${designs * CALLS_PER_DESIGN} calls, and one more for each repair the provider fails, if the cap has room. Cap: ${cap}, so at most ${Math.min(cap, designs * CALLS_PER_DESIGN)} calls are made` +
         `${designs * CALLS_PER_DESIGN > cap ? "; designs past the cap are skipped, and a retry or repair that wouldn't fit isn't made" : ""}.`
 }
 
@@ -155,7 +161,7 @@ export type Outcome = {
 }
 
 const issueLines = (title: string, issues: Issue[]) =>
-    issues.length === 0 ? [`  ${title}: no issues`] : [`  ${title}:`, ...issues.map((issue) => `    [${issue.severity}] ${issue.kind}${issue.count > 1 ? ` ×${issue.count}` : ""}: ${issue.message}`)]
+    issues.length === 0 ? [`  ${title}: no issues`] : [`  ${title}:`, ...issues.map((issue) => `    [${issue.severity}${issue.repairable ? ", repairable" : ""}] ${issue.kind}${issue.count > 1 ? ` ×${issue.count}` : ""}: ${issue.message}`)]
 
 const live = async (prepared: Prepared[], out: string | null, repeat: number, cap: number) => {
     const key = process.env.EVAL_GOOGLE_API_KEY
@@ -211,7 +217,7 @@ const live = async (prepared: Prepared[], out: string | null, repeat: number, ca
                 maxRetries: 0,
                 onAttempt: (report) => {
                     attempts.push(report)
-                    console.log(JSON.stringify({ call: calls, route, fixture, run: number, attempt: report.attempt, ...(report.retry ? { retry: true } : {}), mode: report.mode, finishReason: report.finishReason, ...(report.error ? { reason: report.error } : {}), ms: report.ms, usage: report.usage }))
+                    console.log(JSON.stringify({ call: calls, route, fixture, run: number, attempt: report.attempt, ...(report.retry ? { retry: true } : {}), mode: report.mode, finishReason: report.finishReason, ...(report.error ? { reason: report.error } : {}), ...(report.streamed ? { streamed: report.streamed } : {}), ms: report.ms, usage: report.usage }))
                 },
                 onCheck: (report) => {
                     check = report
@@ -236,7 +242,7 @@ const live = async (prepared: Prepared[], out: string | null, repeat: number, ca
         console.log(JSON.stringify({ design: name, route, calls: attempts.length, characters: html.length, check: issueSummary(before), repair, ...(result?.discarded ? { discarded: result.discarded } : {}), ...(result?.after ? { afterRepair: issueSummary(result.after) } : {}), ...review(html, request, previous) }))
         for (const line of issueLines("Issues in the first design", before)) console.log(line)
         if (result?.after) for (const line of issueLines(`Issues in the repair (${result.repair})`, result.after)) console.log(line)
-        if (residual) for (const line of issueLines("Residual errors, left after the repair", after.filter((issue) => issue.severity === "error"))) console.log(line)
+        if (residual) for (const line of issueLines("Residual problems, left after the repair", after.filter((issue) => issue.severity === "error" || issue.repairable))) console.log(line)
         return html
     }
 

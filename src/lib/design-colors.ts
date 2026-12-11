@@ -96,14 +96,71 @@ const angle = (value: string) => {
     return amount
 }
 
+// A value's words at its own level: hsl(300 0.5% 41.8%) 30% is two words, the color and its share
+const topLevelWords = (text: string) => {
+    const words: string[] = []
+    let [depth, current] = [0, ""]
+    for (const char of text.trim()) {
+        if (char === "(") depth++
+        else if (char === ")") depth--
+        if (depth === 0 && /\s/.test(char)) {
+            if (current) words.push(current)
+            current = ""
+        } else current += char
+    }
+    if (current) words.push(current)
+    return words
+}
+
+// How deep a color-mix() inside a color-mix(), or a var() fallback inside a var()'s, is read: no page needs
+// more, and a model's runaway nesting stays quick to pass over
+const MAX_NESTING = 8
+
+// color-mix(in srgb, A p%, B q%)'s two colors mixed as a browser mixes them: each weighted by its share
+// and its alpha, the shares made to add up to 100%, and any total under 100% taken off the alpha. A share
+// left out is what the other leaves; both left out, half each. A share is a percentage beside its color,
+// never one inside it (hsl(300 0.5% 41.8%) has none).
+const srgbMix = (inside: string, nesting: number): Rgba | null => {
+    const parts: string[] = []
+    let [depth, start] = [0, 0]
+    for (let at = 0; at < inside.length; at++) {
+        if (inside[at] === "(") depth++
+        else if (inside[at] === ")") depth--
+        else if (inside[at] === "," && depth === 0) {
+            parts.push(inside.slice(start, at))
+            start = at + 1
+        }
+    }
+    parts.push(inside.slice(start))
+    if (parts.length !== 2) return null
+    const sides = parts.map((part) => {
+        const words = topLevelWords(part)
+        const at = words.findIndex((word, index) => (index === 0 || index === words.length - 1) && /^[\d.]+%$/.test(word))
+        return { color: parseColor(words.filter((_, index) => index !== at).join(" "), nesting + 1), share: at === -1 ? null : Number(words[at].slice(0, -1)) / 100 }
+    })
+    const [first, second] = sides
+    if (!first.color || !second.color) return null
+    const p = first.share ?? (second.share === null ? 0.5 : 1 - second.share)
+    const q = second.share ?? 1 - p
+    const total = p + q
+    if (!(p >= 0 && q >= 0 && total > 0)) return null
+    const [a, b] = [first.color, second.color]
+    const alpha = (a.a * p + b.a * q) / total
+    const channel = (x: number, y: number) => (alpha === 0 ? 0 : Math.round((x * a.a * p + y * b.a * q) / total / alpha))
+    return rgba(channel(a.r, b.r), channel(a.g, b.g), channel(a.b, b.b), alpha * Math.min(1, total))
+}
+
 // A CSS color value as red, green, blue (0-255) and alpha (0-1), or null when it isn't one this can
-// read (currentColor, var(), color-mix() and the like)
-export const parseColor = (value: string): Rgba | null => {
+// read (currentColor, var(), a color-mix() in a space other than srgb and the like)
+export const parseColor = (value: string, depth = 0): Rgba | null => {
     const text = value.trim().toLowerCase()
     if (!text) return null
     if (text === "transparent") return TRANSPARENT
     if (text.startsWith("#")) return fromHex(text)
     if (NAMED[text]) return fromHex(NAMED[text])
+    // An off switch track's tint: bg-[color-mix(in_srgb,var(--c-muted-foreground)_30%,var(--c-card))]
+    const mixed = /^color-mix\(\s*in\s+srgb\s*,([\s\S]+)\)$/.exec(text)
+    if (mixed) return depth >= MAX_NESTING ? null : srgbMix(mixed[1], depth)
     const call = /^(rgba?|hsla?|oklch)\(([^()]*)\)$/.exec(text)
     if (!call) return null
     const { parts, alpha } = functionArguments(call[2])
@@ -237,8 +294,34 @@ export const tailwindColor = (name: string, variable: (name: string) => string |
     if (LINEA_THEME_COLORS[base]) return withOpacity(parseColor(LINEA_THEME_COLORS[base]), true)
     // Arbitrary values: [#0F766E], [rgb(15_118_110)], [color:var(--x)], [var(--x)], and v4's (--x)
     const arbitrary = /^\[(?:color:)?(.+)\]$/.exec(base)?.[1]?.replace(/_/g, " ") ?? (/^\((--[\w-]+)\)$/.exec(base) ? `var(${base.slice(1, -1)})` : null)
-    if (arbitrary === null) return null
-    const variableName = /^var\((--[\w-]+)(?:,\s*(.+))?\)$/.exec(arbitrary.trim())
-    const value = variableName ? variable(variableName[1]) ?? variableName[2] ?? null : arbitrary
+    // A value no page writes, a run of thousands of characters, isn't read
+    if (arbitrary === null || arbitrary.length > 1_000) return null
+    const value = withVariables(arbitrary.trim(), variable)
     return value === null ? null : withOpacity(parseColor(value))
+}
+
+// A value with each var() in it read (color-mix(in srgb, var(--c-muted-foreground) 30%, var(--c-card))
+// as the colors those hold), a fallback taken when one isn't set, itself read the same way (var(--c-card,
+// var(--c-background)), var(--x, rgb(107 106 107))); null when one isn't set and has no fallback
+const withVariables = (value: string, variable: (name: string) => string | null, nesting = 0): string | null => {
+    if (nesting > MAX_NESTING) return null
+    let read = ""
+    let at = 0
+    for (let start = value.indexOf("var(", at); start !== -1; start = value.indexOf("var(", at)) {
+        read += value.slice(at, start)
+        // Its closing parenthesis, and the comma before its fallback, at its own depth
+        let [depth, comma, end] = [0, -1, -1]
+        for (let index = start + 3; index < value.length && end === -1; index++) {
+            if (value[index] === "(") depth++
+            else if (value[index] === ")" && --depth === 0) end = index
+            else if (value[index] === "," && depth === 1 && comma === -1) comma = index
+        }
+        if (end === -1) return null
+        const name = value.slice(start + 4, comma === -1 ? end : comma).trim()
+        const found = variable(name) ?? (comma === -1 ? null : withVariables(value.slice(comma + 1, end).trim(), variable, nesting + 1))
+        if (found === null) return null
+        read += found
+        at = end + 1
+    }
+    return read + value.slice(at)
 }

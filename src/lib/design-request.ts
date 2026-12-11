@@ -26,8 +26,23 @@ export const DESIGN_PROVIDER_OPTIONS = {
 // page that ran out on the first try gets more of the output for itself (eval run 4's dashboard
 // stopped early twice at 4,096). 0 turns thinking off.
 export const DESIGN_RETRY_THINKING_BUDGETS = [DESIGN_THINKING_BUDGET, 1_024, 0] as const
-// The wait before each retry, ms
-export const DESIGN_RETRY_DELAYS = [500, 1_500] as const
+// The most calls one design gets before it fails: the first and two retries
+export const DESIGN_MAX_ATTEMPTS = 3
+// The waits before a design's two retries, ms, each with jitter: about 1s, then about 5s, so a provider
+// that's struggling gets a moment before the last try. A 429's Retry-After wins when it's longer (up to
+// MAX_RETRY_AFTER).
+export const DESIGN_RETRY_DELAYS = [1_000, 5_000] as const
+// The wait before the repair call's one retry, ms, with jitter: as before P4g, whatever the design's own
+// retries took
+export const REPAIR_RETRY_DELAY = 500
+// How long one call may go with nothing new from the model before it's aborted and tried again, ms:
+// before its first words (while it thinks) or between them. The evals' designs took 13-33s each,
+// repairs included; eval run 6b's call sent its whole page and then sat silent for 625s. A page that's
+// still coming isn't cut for being long.
+export const DESIGN_ATTEMPT_TIMEOUT_MS = 75_000
+// The longest one call may run in all, ms, however steadily it streams: a page still coming at 150s is
+// cut and tried again with less thinking, as a design that stopped early is, so no call runs for minutes
+export const DESIGN_ATTEMPT_MAX_MS = 150_000
 
 export const designProviderOptions = (thinkingBudget: number = DESIGN_THINKING_BUDGET) => ({
     google: { thinkingConfig: { thinkingBudget } } satisfies GoogleGenerativeAIProviderOptions,

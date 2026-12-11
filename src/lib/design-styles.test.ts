@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { toHex } from "./design-colors"
-import { computeStyles, drawnColors, matchesSelector, mediaApplies, parseSelector, parseStylesheet, utility } from "./design-styles"
+import { compareClassNames, computeStyles, drawnColors, matchesSelector, mediaApplies, parseSelector, parseStylesheet, utility } from "./design-styles"
 import { elementsOf, ownText, parseHtml, textContent, type HtmlElement } from "./html-tree"
 
 // The computed style of the element whose own text is `text`
@@ -70,6 +70,21 @@ describe("the cascade in a design's frame", () => {
         expect(toHex(page.style("B").color!)).toBe("#111111")
     })
 
+    it("orders classes that set the same property as Tailwind 4 does: by name, numbers as numbers, whatever the attribute's order", () => {
+        const surface = (classes: string) => styled(`<div><div class="${classes}"><p>A</p></div></div>`).colors("A")!.surface
+        // bg-white sorts after bg-[…] (a "[" before letters), so it wins either way round
+        for (const classes of ["bg-white bg-[#123456]", "bg-[#123456] bg-white"]) expect(surface(classes)).toBe("#FFFFFF")
+        // bg-gray-100 after bg-gray-50: 100 is more than 50, though "1" sorts before "5"
+        expect(surface("bg-gray-100 bg-gray-50")).toBe(surface("bg-gray-100"))
+        expect(toHex(styled('<div><p class="text-white text-[#123456]">A</p></div>').style("A").color!)).toBe("#FFFFFF")
+        // A variant still comes after a plain class, and an important one wins over both
+        expect(surface("md:bg-[#123456] bg-white")).toBe("#123456")
+        expect(surface("!bg-[#123456] bg-white")).toBe("#123456")
+        expect(compareClassNames("w-2", "w-10")).toBeLessThan(0)
+        expect(compareClassNames("h-[120px]", "h-[40px]")).toBeGreaterThan(0)
+        expect(compareClassNames("bg-[var(--c-x)]", "bg-white")).toBeLessThan(0)
+    })
+
     it("lets a background shorthand in the <style> block override a bg- class", () => {
         const page = styled('<div><style>.card { background: #FFFFFF }</style><div class="card bg-slate-900"><p>A</p></div></div>')
         expect(page.colors("A")!.surface).toBe("#FFFFFF")
@@ -80,6 +95,21 @@ describe("the cascade in a design's frame", () => {
         expect(toHex(styled(html, 1280).style("A").color!)).toBe("#016630")
         expect(toHex(styled(html, 400).style("A").color!)).toBe("#FB2C36")
         expect(toHex(styled(html).style("B").color!)).toBe("#016630")
+    })
+
+    it("applies aria- and data- variants by the element's own attributes, after its plain classes", () => {
+        const html = '<div><button role="switch" aria-checked="false" class="bg-white aria-[checked=false]:bg-red-500 aria-checked:bg-green-800">A</button>'
+            + '<button role="switch" aria-checked="true" class="bg-white aria-[checked=false]:bg-red-500 aria-checked:bg-green-800">B</button>'
+            + '<span data-state="unchecked" class="text-red-500 data-[state=checked]:text-green-800">C</span><span data-active class="text-red-500 data-active:text-green-800">D</span></div>'
+        const { style } = styled(html)
+        // bg-white comes after bg-red-500 by name, but a variant comes after both
+        expect(toHex(style("A").surface!)).toBe("#FB2C36")
+        expect(toHex(style("B").surface!)).toBe("#016630")
+        expect(toHex(style("C").color!)).toBe("#FB2C36")
+        expect(toHex(style("D").color!)).toBe("#016630")
+        // Without the element, as the palette reads a class, never
+        expect(utility("aria-[checked=false]:bg-white", 1280).applies).toBe(false)
+        expect(utility("aria-[checked=false]:bg-white", 1280, undefined, (name) => (name === "aria-checked" ? "false" : undefined))).toMatchObject({ applies: true, rank: 0.25 })
     })
 
     it("applies a media query's rules only when it holds at the frame's width", () => {

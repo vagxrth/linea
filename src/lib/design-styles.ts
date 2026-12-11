@@ -364,6 +364,23 @@ export type Utility = {
 
 const BREAKPOINTS: Record<string, number> = { sm: 640, md: 768, lg: 1024, xl: 1280, "2xl": 1536 }
 
+// A variant on one of the element's own attributes, as Tailwind 4 writes them: aria-checked: (aria-checked
+// "true"), aria-[checked=false]:, data-[state=unchecked]:, data-active: (data-active set). Whether the
+// element's attributes hold it, or null when the variant isn't one of these.
+const ARIA_STATES = new Set(["busy", "checked", "disabled", "expanded", "hidden", "pressed", "readonly", "required", "selected"])
+const attributeVariant = (variant: string, attribute: (name: string) => string | undefined): boolean | null => {
+    const pair = /^(aria|data)-\[([\w-]+)(?:=(?:"([^"]*)"|'([^']*)'|([^\]"']*)))?\]$/.exec(variant)
+    if (pair) {
+        const wanted = pair[3] ?? pair[4] ?? pair[5]
+        const value = attribute(`${pair[1]}-${pair[2]}`)
+        return wanted === undefined ? value !== undefined : value === wanted
+    }
+    const aria = /^aria-([a-z]+)$/.exec(variant)
+    if (aria && ARIA_STATES.has(aria[1])) return attribute(`aria-${aria[1]}`) === "true"
+    const data = /^data-([a-z][\w-]*)$/.exec(variant)
+    return data ? attribute(`data-${data[1]}`) !== undefined : null
+}
+
 const FONT_SIZES: Record<string, number> = { xs: 0.75, sm: 0.875, base: 1, lg: 1.125, xl: 1.25, "2xl": 1.5, "3xl": 1.875, "4xl": 2.25, "5xl": 3, "6xl": 3.75, "7xl": 4.5, "8xl": 6, "9xl": 8 }
 
 const FONT_WEIGHTS: Record<string, number> = { thin: 100, extralight: 200, light: 300, normal: 400, medium: 500, semibold: 600, bold: 700, extrabold: 800, black: 900 }
@@ -394,13 +411,20 @@ const spacingLength = (value: string): string | null => {
     return arbitrary ? arbitrary[1].replace(/_/g, " ") : null
 }
 
-export const utility = (className: string, width: number, variable: (name: string) => string | null = () => null): Utility => {
+// attribute: the element's own attributes, for a variant on one of them (aria-[checked=false]:); without
+// it such a variant never applies
+export const utility = (className: string, width: number, variable: (name: string) => string | null = () => null, attribute?: (name: string) => string | undefined): Utility => {
     const parts = splitOutside(className, ":")
     let base = parts.pop() ?? ""
     let rank = 0
     let applies = true
     for (const variant of parts) {
-        if (variant === "dark") rank += 0.5
+        const held = attribute ? attributeVariant(variant, attribute) : null
+        if (held !== null) {
+            // Tailwind puts these after the plain utilities, before the breakpoints
+            applies &&= held
+            rank += 0.25
+        } else if (variant === "dark") rank += 0.5
         else if (BREAKPOINTS[variant] !== undefined) {
             applies &&= width >= BREAKPOINTS[variant]
             rank += Object.keys(BREAKPOINTS).indexOf(variant) + 1
@@ -466,7 +490,9 @@ export const utility = (className: string, width: number, variable: (name: strin
         const resolved = tailwindColor(base.slice(prefix.length + 1), variable)
         if (resolved) {
             result.colors.push({ property, ...resolved })
-            if (property === "color" || property === "background-color") set(property, `rgba(${resolved.color.r}, ${resolved.color.g}, ${resolved.color.b}, ${resolved.color.a})`)
+            // The colors the checks read off an element: its text, its fill and its own border all round
+            // (a switch track's outline). divide- colors its children's borders, not its own.
+            if (property === "color" || property === "background-color" || (property === "border-color" && prefix === "border")) set(property, `rgba(${resolved.color.r}, ${resolved.color.g}, ${resolved.color.b}, ${resolved.color.a})`)
         }
         break
     }
@@ -566,6 +592,45 @@ export type StyleSheet = ReturnType<typeof parseStylesheet>
 
 const ROOT_STYLE: ComputedStyle = { values: new Map(), color: FRAME_TEXT, surface: FRAME_BACKDROP, opacity: 1, fontSize: REM, fontWeight: 400, hidden: false, variables: new Map() }
 
+// Tailwind's order for two classes that set the same properties with the same variants: by name, numbers
+// compared as numbers, whatever the order of the class attribute. The later one wins, so bg-white beats
+// bg-[var(--c-muted)] (a "[" sorts before letters) and w-10 beats w-2.
+const isDigit = (code: number) => code >= 48 && code <= 57
+export const compareClassNames = (a: string, z: string) => {
+    for (let index = 0; index < a.length && index < z.length; index++) {
+        if (isDigit(a.charCodeAt(index)) && isDigit(z.charCodeAt(index))) {
+            const [left] = /^\d+/.exec(a.slice(index))!
+            const [right] = /^\d+/.exec(z.slice(index))!
+            const difference = Number(left) - Number(right)
+            if (difference) return difference
+            if (left !== right) return left < right ? -1 : 1
+            index += left.length - 1
+            continue
+        }
+        if (a[index] !== z[index]) return a.charCodeAt(index) - z.charCodeAt(index)
+    }
+    return a.length - z.length
+}
+
+// An element's classes in the order they apply: variants first (md:x after x), then, among classes with
+// the same variants and properties, Tailwind's order by name, each in a place one of them held. Classes
+// that set different properties keep the attribute's order, as before.
+const inTailwindOrder = <T extends Utility & { name: string }>(items: T[]) => {
+    const ordered = [...items].sort((a, b) => a.rank - b.rank)
+    const groups = new Map<string, number[]>()
+    ordered.forEach((item, at) => {
+        const variants = splitOutside(item.name, ":").slice(0, -1).join(":")
+        const key = `${item.rank}|${variants}|${[...new Set(item.declarations.map((declaration) => declaration.property))].sort().join(",")}`
+        groups.set(key, [...(groups.get(key) ?? []), at])
+    })
+    for (const places of groups.values()) {
+        if (places.length < 2) continue
+        const members = places.map((at) => ordered[at]).sort((a, b) => compareClassNames(a.name, b.name))
+        places.forEach((at, index) => { ordered[at] = members[index] })
+    }
+    return ordered
+}
+
 // One element's computed style, from its parent's
 const styleOf = (node: HtmlElement, parent: ComputedStyle, sheet: StyleSheet, width: number): ComputedStyle => {
     const matched = sheet.rules
@@ -583,8 +648,8 @@ const styleOf = (node: HtmlElement, parent: ComputedStyle, sheet: StyleSheet, wi
     for (const [name, value] of own) variables.set(name, value)
     for (const [name, value] of own) variables.set(name, resolveVariables(value, variables))
     const variable = (name: string) => variables.get(name) ?? null
-    const utilities = node.classes.map((name) => utility(name, width, variable)).filter((item) => item.applies)
-    utilities.sort((a, b) => a.rank - b.rank)
+    const attribute = (name: string) => node.attributes.get(name)
+    const utilities = inTailwindOrder(node.classes.map((name) => ({ name, ...utility(name, width, variable, attribute) })).filter((item) => item.applies))
 
     // Weakest first; a later declaration of a property wins
     const ordered: Declaration[] = [
