@@ -1283,7 +1283,16 @@ const lineText = (node: HtmlElement, page: Page) => {
 const PERIOD_AFTER = /^\s*(?:\/\s?(?:mo|month|yr|year|wk|week)\b|(?:per|a|an|each|every) (?:month|year|week|user|seat)\b|billed\b|(?:monthly|annually|yearly|weekly)\b)/i
 const PRICE_LEAD = /\b(?:from|starting at|starts at|only|just|billed (?:\w+ )?at)\s*$/i
 const PLAN_WORDS = /\b(?:plans?|tiers?|subscriptions?|membership|pricing|prices?|upgrade|packages?)\b/i
-const SELLS = /\b(?:add to (?:cart|bag|basket)|buy(?: now| it)?|shop now|purchase|pre-?order|checkout|check out|subscribe)\b/i
+// A button or link that sells or starts an offer: Add to cart, Buy, Shop, Order now, Subscribe, Upgrade,
+// Sign up, Get started, Start a free trial, Contact sales, or one that opens with Select, Choose, Pick,
+// Book, Reserve, Join or Claim (run 5's "Select compact plant"). "View order", "Download invoice" or
+// "Get help" beside an amount is a record's or a page's.
+const SELLS = /\b(?:add to (?:cart|bag|basket)|buy|shop|purchase|pre-?order|order (?:now|today|online)|place (?:an |your |the )?order|checkout|check out|subscribe|upgrade|downgrade|sign up|enrol+|change plans?|switch plans?|contact sales|get started|start (?:a |your )?(?:free )?(?:trial|plan|subscription)|try (?:it )?(?:free|for free))\b|^\s*(?:select|choose|pick|book|reserve|join|claim)\b/i
+// A card of its own: its own fill, or a frame and padding, or a title. A pricing grid built as a list
+// keeps its plan cards (<li class="c-card-bg rounded-xl p-6"><h3>Pro</h3>…), where a plain list's rows
+// are a data view's.
+const cardBox = (node: HtmlElement) =>
+    node.classes.includes("c-card-bg") || (padded(node) && node.classes.some((name) => /^!?(?:rounded|border|ring|shadow)(?:-|$)/.test(name))) || headingOf(node) !== ""
 // What a figure is when its label says so, whatever period follows it: a salary, a budget or a balance
 // isn't a price (Desired salary $90k a year, spending passes $500 a month)
 const NOT_PRICE = /\b(?:salar(?:y|ies)|wages?|compensation|stipend|budgets?(?!-)|spend(?:ing)?|spent|balance|income|earnings?|revenue)\b/i
@@ -1318,18 +1327,38 @@ const headingOf = (card: HtmlElement) => {
     }
     return ""
 }
-const TABLE = new Set(["table"])
 
-// Prices the request never gave. The copy policy allows one only when the brief or the wireframe gives
-// it: on a landing page every money figure is a price (its offer cards, a plan, a table of rates); on a
-// settings, profile or other page, a figure with a period, a lead or plan words around it is one. A
-// table's amounts there are data, a dashboard's are its sample data, and a refine keeps what it was given.
+// Prices the request never gave, in an offer. The copy policy allows a price there only when the brief or
+// the wireframe gives it: a figure with a period after it ($48 / month) or a lead before it (from,
+// starting at), plan words in its line, its card's title or its section's (Pricing, Your plan), or a card
+// around it with a button that sells it (Add to cart, Select). Never a data view's sample values: a
+// table's cells, a list's rows, a chart's labels, or a dashboard. A refine keeps what it was given.
 const priceIssues = (page: Page, context: ValidationContext): Issue[] => {
     const kind = context.pageKind
     if (!kind || kind === "dashboard") return []
     // A workflow page may show the prices its main page shows: those were checked there
     const shown = context.mode === "workflow" && context.previousHtml ? [...context.previousHtml.replace(/<[^>]*>/g, " ").matchAll(MONEY)].map(([found]) => found).join("\n") : ""
     const supplied = suppliedAmounts([context.suppliedText ?? "", context.suppliedFigures ?? "", shown].join("\n"))
+    // Where a figure is a data view's sample value, never an offer's price: a table's cells, a list's rows
+    // (an li, an ARIA row or list item, that isn't a card of its own) and a chart's labels (the box that
+    // holds three or more bars, with no title or button of its own). The prompt asks those to be
+    // realistic, prices included, and never "Contact us". Worked out from the top down, once.
+    const bars = barsOf(page)
+    const charts = new Set<HtmlElement>()
+    for (const [chart, members] of bars.length >= 3 ? chartsOf(page, bars) : []) {
+        if (members.length >= 3 && !elementsOf(chart).some((inner) => /^(?:h[1-4]|button|a)$/.test(inner.tag))) charts.add(chart)
+    }
+    // And a section titled with plan or pricing words (Pricing, Your plan), around a figure at any depth
+    const data = new Map<HtmlElement, boolean>()
+    const pricing = new Map<HtmlElement, boolean>()
+    for (const node of page.all) {
+        const role = node.attributes.get("role")?.trim().toLowerCase() ?? ""
+        const row = (node.tag === "li" || role === "row" || role === "listitem") && !cardBox(node)
+        const view = node.tag === "table" || role === "table" || role === "grid" || role === "treegrid" || row || charts.has(node)
+        data.set(node, view || Boolean(node.parent && data.get(node.parent)))
+        const title = SECTION_TAGS.has(node.tag) ? headingOf(node) : ""
+        pricing.set(node, PLAN_WORDS.test(title) || Boolean(node.parent && pricing.get(node.parent)))
+    }
     // A figure in a proof band is the proof check's
     const bands = kind === "landing" ? proofBands(page) : []
     // Which elements hold only a line of text (phrasing inside), worked out from the leaves up: such an
@@ -1389,7 +1418,7 @@ const priceIssues = (page: Page, context: ValidationContext): Issue[] => {
             const figure = `${head}${match[0]}${tail}`.trim()
             const amount = amountOf(figure)
             if (amount === null || supplied.has(amount) || invented.has(amount)) continue
-            if (kind !== "landing" && isWithin(node, TABLE)) continue
+            if (data.get(node)) continue
             // The figure's own line, and its neighbors' when it's alone in its element
             const own = { before: text.slice(0, start - head.length), after: text.slice(end + tail.length) }
             const alone = !/[a-z]/i.test(own.before + own.after)
@@ -1400,10 +1429,8 @@ const priceIssues = (page: Page, context: ValidationContext): Issue[] => {
             // in or named as a plan's
             const label = `${neighbors(node).before} ${own.before}`.trim().slice(-60)
             if (NOT_PRICE.test(label) && !PRICE_LEAD.test(before) && !PLAN_WORDS.test(`${own.before} ${own.after}`)) continue
-            if (kind !== "landing") {
-                const priced = PERIOD_AFTER.test(after) || PRICE_LEAD.test(before) || PLAN_WORDS.test(`${before} ${after}`) || PLAN_WORDS.test(headingAbove(node)) || sold(node)
-                if (!priced) continue
-            }
+            const offered = PERIOD_AFTER.test(after) || PRICE_LEAD.test(before) || PLAN_WORDS.test(`${before} ${after}`) || PLAN_WORDS.test(headingAbove(node)) || pricing.get(node) || sold(node)
+            if (!offered) continue
             invented.set(amount, { figure, node })
         }
     }
@@ -1415,7 +1442,7 @@ const priceIssues = (page: Page, context: ValidationContext): Issue[] => {
         key: "price|figures",
         count: invented.size,
         regions: regionsOf(nodes),
-        message: `Prices the request never gave: ${[...invented.values()].slice(0, 5).map(({ figure }) => `"${figure}"`).join(", ")} (in ${[...new Set(nodes.map((node) => nearestLandmark(node) ?? describeElement(node)))].slice(0, 3).join(", ")}). Show a price only when the brief or the wireframe gives it; with none, name what's sold or the plan and what it includes, with a "Contact us" or "See plans" button in place of the figure.`,
+        message: `Prices the request never gave: ${[...invented.values()].slice(0, 5).map(({ figure }) => `"${figure}"`).join(", ")} (in ${[...new Set(nodes.map((node) => nearestLandmark(node) ?? describeElement(node)))].slice(0, 3).join(", ")}). In an offer (a pricing section, a plan card, a card that sells something), show a price only when the brief or the wireframe gives it; with none, name what's sold or the plan and what it includes, with a "Contact us" or "See plans" button in place of the figure. Tables, lists and charts keep their sample values.`,
     }]
 }
 
@@ -1534,14 +1561,8 @@ const sideBySide = (node: HtmlElement, page: Page) => {
     return (/grid$/.test(display) && (columns.at(-1) ?? 1) > 1) || (/flex$/.test(display) && !/column/.test(values?.get("flex-direction") ?? "")) || node.classes.some((name) => /^divide-x(?:-|$)/.test(name))
 }
 
-// A chart whose bars print their values, drawn at sizes that don't follow them: a 120 bar shorter than an
-// 80 one. Each bar's size per unit is compared with the chart's median, so a chart whose tallest bar is
-// drawn at 70% still passes. Charts without a printed value per bar, stacked or grouped bars, mixed
-// units, bars all one size (a divider per row, an image box per card) and tiles with a delta or a goal
-// beside their number are left alone.
-const chartScaleIssues = (page: Page): Issue[] => {
-    const bars = barsOf(page)
-    if (bars.length < 3) return []
+// A page's charts, each the lowest box that holds two or more bars, with its bars
+const chartsOf = (page: Page, bars: Bar[]) => {
     const barAt = new Map(bars.map((bar) => [bar.node, bar]))
     // How many bars each element holds, counted once from the leaves up
     const held = new Map<HtmlElement, number>()
@@ -1563,6 +1584,18 @@ const chartScaleIssues = (page: Page): Issue[] => {
             break
         }
     }
+    return charts
+}
+
+// A chart whose bars print their values, drawn at sizes that don't follow them: a 120 bar shorter than an
+// 80 one. Each bar's size per unit is compared with the chart's median, so a chart whose tallest bar is
+// drawn at 70% still passes. Charts without a printed value per bar, stacked or grouped bars, mixed
+// units, bars all one size (a divider per row, an image box per card) and tiles with a delta or a goal
+// beside their number are left alone.
+const chartScaleIssues = (page: Page): Issue[] => {
+    const bars = barsOf(page)
+    if (bars.length < 3) return []
+    const charts = chartsOf(page, bars)
     const issues: Issue[] = []
     for (const [chart, members] of charts) {
         if (members.length < 3) continue

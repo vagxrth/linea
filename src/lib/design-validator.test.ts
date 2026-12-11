@@ -914,9 +914,11 @@ describe("prices the request never gave", () => {
         expect(prices(page("<p>$2k a year</p><p>$0 a month</p>"), { mode: "initial", pageKind: "landing", suppliedText: "2,000 yearly, or free" })).toEqual([])
     })
 
-    it("counts every money figure on a landing page, a table's included, but leaves a proof band's to the proof check", () => {
-        const [table] = prices(page('<table><tr><td>Delivery</td><td>€9.50</td></tr></table><p>45 USD per crate</p>'), { mode: "initial", pageKind: "landing" })
-        expect(table.message).toContain('"€9.50", "45 USD"')
+    it("counts a landing page's offer figures, never a table's, and leaves a proof band's to the proof check", () => {
+        const [offer, ...others] = prices(page('<table><tr><td>Delivery</td><td>€9.50</td></tr></table><p>45 USD per crate</p>'), { mode: "initial", pageKind: "landing" })
+        expect(others).toEqual([])
+        expect(quotedFigures(offer)).toEqual(["45 USD"])
+        expect(offer.message).toContain("Tables, lists and charts keep their sample values.")
         const band = '<div data-generated-ui><section><h2>Results</h2><div><div><b>$2M</b><span>saved</span></div><div><b>40%</b><span>faster</span></div></div></section></div>'
         expect(prices(band, { mode: "initial", pageKind: "landing" })).toEqual([])
         expect(ofKind(validate(band, landing, { mode: "initial", pageKind: "landing" }), "proof")).toHaveLength(1)
@@ -1042,13 +1044,54 @@ describe("prices the request never gave", () => {
         expect(prices(settingsPage("<h3>Recent activity</h3><ul><li>Switched to the Pro plan</li><li>Order total $84.20</li></ul>"), context)).toEqual([])
         // A payment record that mentions a monthly box later on isn't a price per month
         expect(prices(settingsPage("<h3>Payments</h3><ul><li>Paid $84.20 on Nov 3 for the monthly box</li></ul>"), context)).toEqual([])
+        // The same, as lines of their own
+        expect(prices(settingsPage("<h3>Recent activity</h3><p>Switched to the Pro plan</p><p>Order total $84.20</p>"), context)).toEqual([])
+        expect(prices(settingsPage("<h3>Payments</h3><p>Paid $84.20 on Nov 3 for the monthly box</p>"), context)).toEqual([])
         // Still a price: plan words in the card's title or the figure's own line, a period right after it, a lead
-        expect(prices(settingsPage("<h3>Your plan</h3><ul><li>Renews at $84.20</li></ul>"), context)).toHaveLength(1)
-        expect(prices(settingsPage("<ul><li>Pro plan: $84.20</li></ul>"), context)).toHaveLength(1)
-        expect(prices(settingsPage("<ul><li>$84.20 billed monthly</li></ul>"), context)).toHaveLength(1)
-        expect(prices(settingsPage("<ul><li>Next invoice billed yearly at $84.20</li></ul>"), context)).toHaveLength(1)
+        expect(prices(settingsPage("<h3>Your plan</h3><p>Renews at $84.20</p>"), context)).toHaveLength(1)
+        expect(prices(settingsPage("<p>Pro plan: $84.20</p>"), context)).toHaveLength(1)
+        expect(prices(settingsPage("<p>$84.20 billed monthly</p>"), context)).toHaveLength(1)
+        expect(prices(settingsPage("<p>Next invoice billed yearly at $84.20</p>"), context)).toHaveLength(1)
+        // A list's rows are a data view's, whatever their words: never read
+        for (const row of ["Renews at $84.20", "Pro plan: $84.20", "$84.20 billed monthly", "Next invoice billed yearly at $84.20"]) {
+            expect(prices(settingsPage(`<h3>Your plan</h3><ul><li>${row}</li></ul>`), context)).toEqual([])
+        }
         // A figure alone in its element reads the line beside it: <p>$48</p><p>per month</p>
         expect(prices(settingsPage('<div class="flex gap-1"><p class="t-h2">$48</p><p>per month</p></div>'), context)).toHaveLength(1)
+    })
+
+    it("never reads a data view's sample prices: a Listing page's Price column, a list's rows, a chart's labels", () => {
+        const generic = (body: string) => `<div data-generated-ui><main>${body}</main></div>`
+        const context = { mode: "initial", pageKind: "generic" } as const
+        // A listing of sample products with a Price column, each row with its own buy button, under a pricing title
+        const rows = [["Monstera Deliciosa", "$48"], ["Snake Plant", "$32"], ["ZZ Plant", "$27.50"], ["Fiddle Leaf Fig", "$64"]]
+            .map(([name, price]) => `<tr><td>${name}</td><td>${price} each</td><td><button class="c-primary-bg">Add to cart</button></td></tr>`)
+            .join("")
+        const listing = `<section class="c-card-bg rounded-xl p-6"><h2>Listings and prices</h2><div class="relative"><div class="overflow-x-auto"><table><thead><tr><th>Plant</th><th>Price</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></div></section>`
+        expect(prices(generic(listing), context)).toEqual([])
+        expect(ofKind(validate(generic(listing), landing, { mode: "initial", pageKind: "landing" }), "price")).toEqual([])
+        // An order history as a list, and as ARIA rows
+        expect(prices(generic('<section><h2>Your plan</h2><ul><li>Order #1042, $48 a month</li><li>Order #1043, $32 a month</li></ul></section>'), context)).toEqual([])
+        expect(prices(generic('<section><h2>Your plan</h2><div role="list"><div role="listitem">Invoice, $48 a month</div><div role="listitem">Invoice, $32 a month</div></div></section>'), context)).toEqual([])
+        // A chart's value labels, in a pricing section with a buy button beside the chart
+        const bar = (label: string, height: number) => `<div class="flex flex-col items-center gap-1"><span class="t-small">${label}</span><div class="c-primary-bg w-8" style="height: ${height}%"></div></div>`
+        const chart = `<section><h2>Plans</h2><div class="flex items-end gap-2 h-40">${bar("$12k", 50)}${bar("$18k", 75)}${bar("$24k", 100)}</div><button class="c-primary-bg">Upgrade</button></section>`
+        expect(prices(generic(chart), context)).toEqual([])
+    })
+
+    it("still reads a plan card built as a list item, and an offer card's price beside its button", () => {
+        const plans = '<div data-generated-ui><section><h2>Boxes</h2><ul class="grid grid-cols-2 gap-4"><li class="c-card-bg rounded-xl p-6"><h3>Starter</h3><p>$9</p><a href="#">Choose Starter</a></li><li class="c-card-bg rounded-xl p-6"><h3>Grower</h3><p>$19</p><a href="#">Choose Grower</a></li></ul></section></div>'
+        expect(quotedFigures(prices(plans, { mode: "initial", pageKind: "landing" })[0])).toEqual(["$9", "$19"])
+        // A card that sells, by what its button says: run 5's "Select compact plant", Book, Get started
+        for (const cta of ["Select compact plant", "Book a session", "Get started", "Start a free trial", "Shop the set"]) {
+            const card = `<div data-generated-ui><main><div class="c-card-bg rounded-xl p-6"><h3>Desk plant</h3><p class="t-h2">$28</p><a href="#">${cta}</a></div></main></div>`
+            expect(prices(card, { mode: "initial", pageKind: "generic" })).toHaveLength(1)
+        }
+        // A card whose link is a record's or a page's doesn't
+        for (const cta of ["View order", "Download invoice", "Get help", "Edit"]) {
+            const card = `<div data-generated-ui><main><div class="c-card-bg rounded-xl p-6"><h3>Desk plant</h3><p class="t-h2">$28</p><a href="#">${cta}</a></div></main></div>`
+            expect(prices(card, { mode: "initial", pageKind: "generic" })).toEqual([])
+        }
     })
 
     it("stays quick on a long run of digits and commas, written by the model or carried in a refine", () => {

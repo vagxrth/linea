@@ -335,9 +335,14 @@ describe("the rules run 3 asked for", () => {
         expect(PAGE_RECIPES.landing).toContain("one concrete proof band (figures only if the brief or the wireframe gives them; with none, qualitative proof: a short testimonial slot in neutral text, \"Customer quote\"; a row of customer or partner names; or three checklist claims with no numerals), never a vague \"trusted by\" line, an offer section (what's sold and what each includes, with a price only when the brief or the wireframe gives one, otherwise a \"Contact us\" or \"See plans\" button), a closing call to action that repeats the main button, and a footer")
     })
 
-    it("show prices only when the brief gives them, and size a chart's bars from their printed values (P4g)", () => {
-        expect(COPY_POLICY).toContain('A price shows only when the brief or the wireframe gives it: otherwise an offer or a plan names what\'s sold and what it includes, with a "Contact us" or "See plans" button in place of a figure.')
-        expect(designRequestText({ mode: "initial", contract, manifest, outline: null })).toContain("no prices the brief doesn't give")
+    it("show prices in offers only when the brief gives them, keep sample prices in data views, and size a chart's bars from their printed values (P4g)", () => {
+        expect(COPY_POLICY).toContain('In an offer (a pricing section, a plan card, a product or offer card with a buy or call-to-action button, a proof or stat band) a price or a number shows only when the brief or the wireframe gives it: otherwise the offer names what\'s sold and what it includes, with a "Contact us" or "See plans" button in place of a figure.')
+        expect(COPY_POLICY).toContain('Data views (tables, listings, records, dashboards, charts) show realistic sample values, prices included, in every row: never drop a column or write "Contact us" in a row.')
+        // The request's reminder scopes prices to offers and keeps data views realistic, in every mode
+        const scoped = "Don't invent prices or numbers in offers: pricing sections, plan cards, product/offer cards with a buy/CTA button, and proof/stat bands. Data views (tables, listings, records, dashboards, charts) should use realistic sample values, including prices. Never drop a column or write 'Contact us' in rows."
+        expect(COPY_REMINDER).toContain(scoped)
+        expect(COPY_REMINDER).not.toContain("no prices the brief doesn't give")
+        expect(designRequestText({ mode: "initial", contract, manifest, outline: null })).toContain(scoped)
         expect(PAGE_RECIPES.settings).toContain("The plan card shows the current plan's name (a price only when the brief gives one)")
         expect(designSystemPrompt("initial")).toContain("each bar's height a percentage of the largest, worked out from its printed value: value ÷ largest value × 100, so 65 beside a largest of 130 is height: 50%")
         expect(PAGE_RECIPES.dashboard).toContain("each bar's height its value ÷ the largest value × 100%, so the bars compare as their numbers do")
