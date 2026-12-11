@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { describe, expect, it, vi } from "vitest"
 import { livePlan, repairOutcome } from "../../scripts/eval-generation"
 import { validate, type Issue } from "./design-validator"
@@ -132,6 +133,18 @@ describe("the eval's outcomes", () => {
         expect(livePlan(3, 1, 9)).toBe("Planned: 9 designs (9 a run × 1 run: initial, then workflow, then refine), one model call each, plus up to two retries and one repair: 9 to 36 calls, and one more for each repair the provider fails, if the cap has room. Cap: 9, so at most 9 calls are made; designs past the cap are skipped, and a retry or repair that wouldn't fit isn't made.")
         expect(livePlan(3, 1, 30)).toBe("Planned: 9 designs (9 a run × 1 run: initial, then workflow, then refine), one model call each, plus up to two retries and one repair: 9 to 36 calls, and one more for each repair the provider fails, if the cap has room. Cap: 30, so at most 30 calls are made; designs past the cap are skipped, and a retry or repair that wouldn't fit isn't made.")
         expect(livePlan(3, 2, 30)).toContain("18 designs (9 a run × 2 runs")
+    })
+})
+
+describe("the eval's timing", () => {
+    it("is the app's: its one generateDesign call sets none of the waits, the silence limit or the time cap", () => {
+        const source = readFileSync(new URL("../../scripts/eval-generation.ts", import.meta.url), "utf8")
+        expect(source.match(/generateDesign\(/g)).toHaveLength(1)
+        const call = /generateDesign\(\{([\s\S]*?)\}\)\)\s*\{/.exec(source)?.[1] ?? ""
+        // Read as the call it is: its cap on calls, and the harness's own retries turned off
+        expect(call).toContain("canCall")
+        expect(call).toContain("maxRetries: 0")
+        for (const option of ["retryDelays", "repairRetryDelay", "retryJitter", "attemptTimeoutMs", "attemptMaxMs"]) expect(call, option).not.toContain(option)
     })
 })
 

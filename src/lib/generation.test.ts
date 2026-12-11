@@ -639,6 +639,37 @@ describe("a call the model's provider fails", () => {
         expect(await waitsDuring(() => drain(generateDesign({ ...quick, retryDelays: undefined, retryJitter: () => 120 })))).toEqual([1120, 8000])
     })
 
+    it("jitters each wait by 0 to 0.25s on its own, never below the wait", async () => {
+        const random = vi.spyOn(Math, "random")
+        try {
+            for (const value of [0, 0.5, 0.999]) {
+                random.mockReturnValue(value)
+                modelFails(providerError(503))
+                modelFails(providerError(503))
+                modelAnswers([inChunks(DASHBOARD_REPAIRED), "stop"])
+                const jitter = Math.round(value * 250)
+                expect(await waitsDuring(() => drain(generateDesign({ ...quick, retryDelays: undefined })))).toEqual([1000 + jitter, 5000 + jitter])
+            }
+        } finally {
+            random.mockRestore()
+        }
+    })
+
+    it("stops waiting when the request is cancelled during a wait, and makes no further attempt", async () => {
+        // One failed call, and nothing queued after it: a second attempt would find no answer
+        modelFails(providerError(503))
+        const user = new AbortController()
+        // The waits run in full here, and the request is cancelled 50ms into the first
+        vi.mocked(globalThis.setTimeout).mockImplementation(((callback: () => void, ms?: number) => {
+            if ((ms ?? 0) >= 500) realSetTimeout(() => user.abort(), 50)
+            return realSetTimeout(callback, ms)
+        }) as typeof setTimeout)
+        const started = performance.now()
+        await expect(drain(generateDesign({ ...quick, retryDelays: [5_000, 5_000], abortSignal: user.signal }))).rejects.toBeInstanceOf(ProviderCallError)
+        expect(performance.now() - started).toBeLessThan(1_000)
+        expect(streamText).toHaveBeenCalledTimes(1)
+    })
+
     it("waits no longer than 10s for a 429's Retry-After, however long it asks for", async () => {
         modelFails(providerError(429, { responseHeaders: { "retry-after": "30" } }))
         modelFails(providerError(503))

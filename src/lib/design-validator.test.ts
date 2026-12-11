@@ -684,9 +684,17 @@ describe("switch tracks", () => {
     it("offers a 1px border too when the contract's border color shows on the card", () => {
         // #9A9893 shows on the card (2.98:1) but is too close to the on color (1.96:1) to fill the track
         const darkBorder = { ...settings, colors: { ...settings.colors, border: "#9A9893" } }
-        const [issue] = ofKind(validate(RUN4_SETTINGS_INITIAL, darkBorder, { mode: "initial" }), "switch-track")
+        // The page made on that contract: its .c-border class (on each track) in the same color
+        const page = RUN4_SETTINGS_INITIAL.replace(".c-border { border-color: #DAD9D7; }", ".c-border { border-color: #9A9893; }")
+        const [issue] = ofKind(validate(page, darkBorder, { mode: "initial" }), "switch-track")
         expect(suggested(issue).swap).toBe(TINT)
-        expect(issue.message).toMatch(/in place of its c-muted-bg, which would win over it, and add \[data-generated-ui\] \{ --c-muted-foreground: #6B6A6B; --c-card: #FBFAF7 \} to the <style> block, since the page doesn't declare them\. Or keep its fill and give it a 1px border: border border-\[var\(--c-border\)\] \(#9A9893, \d+\.\d\d:1\)\.$/)
+        // With the declaration the border needs, since the page doesn't declare --c-border either
+        expect(issue.message).toMatch(/in place of its c-muted-bg, which would win over it, and add \[data-generated-ui\] \{ --c-muted-foreground: #6B6A6B; --c-card: #FBFAF7 \} to the <style> block, since the page doesn't declare them\. Or keep its fill and give it a 1px border: border border-\[var\(--c-border\)\] \(#9A9893, \d+\.\d\d:1\), and add \[data-generated-ui\] \{ --c-border: #9A9893 \} to the <style> block, since the page doesn't declare it\.$/)
+        // Done as it says, the switch shows and no variable is left undeclared
+        const bordered = page.replaceAll('class="w-11 h-6 c-muted-bg', 'class="w-11 h-6 c-muted-bg border border-[var(--c-border)]').replace("</style>", "[data-generated-ui] { --c-border: #9A9893 }\n</style>")
+        const after = validate(bordered, darkBorder, { mode: "initial" })
+        expect(ofKind(after, "switch-track")).toEqual([])
+        expect(ofKind(after, "contract-variable")).toEqual([])
     })
 
     it("passes a track whose fill or border shows on the card and looks off, and not one whose border is as faint as its fill", () => {
@@ -744,6 +752,51 @@ describe("switch tracks", () => {
         const [issue] = tracks(onCard('<style>[data-generated-ui] button { background: none; }</style><button type="button" role="switch" aria-checked="false" class="h-6 w-11 rounded-full c-secondary-bg"></button>'))
         expect(issue.message).toContain("its fill comes from the page's own CSS or an inline style, so change it there")
         expect(issue.repairable).toBeUndefined()
+    })
+
+    it("takes a fill that does on every track even when it's lighter than on over a light card and darker over a dark band", () => {
+        const band = `<div class="w-11 h-6 bg-white/10 rounded-full peer-checked:!bg-[var(--c-primary)]"></div>`
+        const style = /<style>[\s\S]*?<\/style>/.exec(declared)![0].replace("</style>", `[data-generated-ui] { --c-foreground: ${settings.colors.foreground} }\n</style>`)
+        const html = `<div data-generated-ui>${style}<div class="c-bg c-fg"><section id="prefs" class="c-card-bg p-4">${offTrack}</section><aside id="team" class="bg-[var(--c-foreground)] p-4"><label class="relative inline-flex"><input type="checkbox" class="peer sr-only">${band}</label></aside></div></div>`
+        const [issue] = tracks(html)
+        expect(issue.count).toBe(2)
+        // The 30% tint is lighter than on, like the card and unlike the band, and shows on both
+        expect(suggested(issue).swap).toBe(TINT)
+        expect(issue.message).not.toContain("outline")
+        expect(contrastRatio("#D0CFCD", settings.colors.foreground)).toBeGreaterThanOrEqual(1.4)
+        // Done as it says, neither track is flagged
+        expect(tracks(html.replace("w-11 h-6 c-muted-bg", `w-11 h-6 ${TINT}`).replace("w-11 h-6 bg-white/10", `w-11 h-6 ${TINT}`))).toEqual([])
+    })
+
+    it("names a fill whose variable the page doesn't declare, which would win over the tint once declared", () => {
+        // Run 6's settings, with its --c-border declaration dropped, as a model that forgets one would
+        const page = "eval-2026-12-04b/settings-form-initial.html"
+        const request = evalRequestFor(page)
+        const html = readFileSync(new URL(`./__fixtures__/${page}`, import.meta.url), "utf8").replace(/\n\s*--c-border: #DAD9D7;/, "")
+        const before = validate(html, request.contract, validationContextFor(request))
+        const [issue] = ofKind(before, "switch-track")
+        expect(issue.message).toContain(`Draw the off track in ${TINT} (#D0CFCD, 1.49:1 on the card, 3.62:1 from the on color #4F6F52) in place of its bg-[var(--c-border)], declared on [data-generated-ui].`)
+        expect(ofKind(before, "contract-variable")[0].message).toContain("--c-border: #DAD9D7")
+        // Done as both say, the switch shows: bg-[var(--c-border)] no longer sits beside the tint to win over it
+        const fixed = html.replaceAll("w-11 h-6 bg-[var(--c-border)]", `w-11 h-6 ${TINT}`).replace("--c-card: #FBFAF7;", "--c-card: #FBFAF7;\n      --c-border: #DAD9D7;")
+        const after = validate(fixed, request.contract, validationContextFor(request))
+        expect(ofKind(after, "switch-track")).toEqual([])
+        expect(ofKind(after, "contract-variable")).toEqual([])
+    })
+
+    it("reads the on color a switch turns to from checked:, aria-checked: and data-[state=checked]:, not only peer-checked:", () => {
+        const style = /<style>[\s\S]*?<\/style>/.exec(declared)![0].replace("</style>", `[data-generated-ui] { --c-accent: ${settings.colors.accent} }\n</style>`)
+        const page = (control: string) => `<div data-generated-ui>${style}<div class="c-bg c-fg"><section id="alerts" class="c-card-bg p-4">${control}</section></div></div>`
+        // Off in the muted text color, on in the accent: 2.30:1 apart, which is enough
+        expect(contrastRatio(settings.colors.mutedForeground, settings.colors.accent)).toBeGreaterThanOrEqual(2)
+        for (const control of [
+            '<input type="checkbox" role="switch" aria-label="Email me" class="appearance-none w-11 h-6 rounded-full bg-[var(--c-muted-foreground)] checked:!bg-[var(--c-accent)]">',
+            '<button type="button" role="switch" aria-checked="false" aria-label="Email me" class="w-11 h-6 rounded-full bg-[var(--c-muted-foreground)] aria-checked:!bg-[var(--c-accent)]"></button>',
+            '<button type="button" role="switch" aria-checked="false" aria-label="Email me" class="w-11 h-6 rounded-full bg-[var(--c-muted-foreground)] data-[state=checked]:!bg-[var(--c-accent)]"></button>',
+        ]) expect(tracks(page(control)), control).toEqual([])
+        // Read as the primary it would be alike (1.05:1), as a peer-checked: track turning on to the primary is
+        const [alike] = tracks(page('<input type="checkbox" role="switch" aria-label="Email me" class="appearance-none w-11 h-6 rounded-full bg-[var(--c-muted-foreground)] checked:!bg-[var(--c-primary)]">'))
+        expect(alike.key).toBe(`switch-track|alike|#6B6A6B|${settings.colors.primary.toUpperCase()}`)
     })
 
     it("leaves a switch that's on alone", () => {
@@ -1092,6 +1145,88 @@ describe("prices the request never gave", () => {
             const card = `<div data-generated-ui><main><div class="c-card-bg rounded-xl p-6"><h3>Desk plant</h3><p class="t-h2">$28</p><a href="#">${cta}</a></div></main></div>`
             expect(prices(card, { mode: "initial", pageKind: "generic" })).toEqual([])
         }
+    })
+
+    it("decides by the figure's own card: never a button elsewhere on the page, nor one that only looks like it sells", () => {
+        const generic = (body: string) => `<div data-generated-ui><main>${body}</main></div>`
+        const order = (name: string, price: string) => `<div class="c-card-bg rounded-xl p-6"><h3>${name}</h3><p>Delivered Nov 6</p><p class="t-h3">${price}</p><a href="#">View order</a></div>`
+        // Orders, each with its own View order, and a Shop now link elsewhere on the page
+        expect(prices(generic(`<a href="#">Shop new arrivals</a><a href="#" class="c-primary-bg px-4 py-2 rounded-lg">Shop now</a><div class="grid grid-cols-2 gap-4">${order("Monstera Deliciosa", "$48.00")}${order("Snake Plant", "$32.50")}</div>`), { mode: "workflow", pageKind: "generic" })).toEqual([])
+        // Back to shop, a bare Select, Choose file: a page's or a form's, not a sale's
+        expect(prices(generic('<section class="c-card-bg p-6"><h2>Thanks for your order</h2><p>Total paid: $54.50</p><a href="#">Back to shop</a></section>'), { mode: "workflow", pageKind: "generic" })).toEqual([])
+        expect(prices(generic('<div class="c-card-bg rounded-xl p-6"><h3>Payment methods</h3><p>Account credit: $25.00</p><button>Select</button></div>'), { mode: "workflow", pageKind: "settings" })).toEqual([])
+        expect(prices(generic('<section><h2>New expense</h2><p>Receipt total $84.20</p><button>Choose file</button></section>'), { mode: "workflow", pageKind: "generic" })).toEqual([])
+        // The recipe's Upgrade beside this month's usage, in a plan section
+        expect(prices(generic('<section><h2>Plan &amp; billing</h2><div class="c-card-bg rounded-xl p-6"><h3>Usage this month</h3><div class="flex justify-between"><span>Storage</span><span>$36.00</span></div><div class="flex justify-between"><span>Seats</span><span>$12.40</span></div><button>Upgrade</button></div></section>'), { mode: "workflow", pageKind: "settings" })).toEqual([])
+    })
+
+    it("lets the nearest title decide: a record's card in a plan section, records under a title with plan or price words", () => {
+        const generic = (body: string, pageKind: "generic" | "settings" | "landing" = "generic") => prices(`<div data-generated-ui><main>${body}</main></div>`, { mode: "workflow", pageKind })
+        expect(generic('<section><h2>Your subscription</h2><div class="c-card-bg rounded-xl p-6"><h3>Payment history</h3><div class="flex justify-between"><span>Nov 1, 2026</span><span>$52.80</span></div><div class="flex justify-between"><span>Oct 1, 2026</span><span>$47.10</span></div></div></section>', "settings")).toEqual([])
+        const shipment = (id: number, value: string) => `<div class="c-card-bg rounded-xl p-6"><h3>Shipment #${id}</h3><p>Declared value ${value}</p></div>`
+        expect(generic(`<section><h2>Packages in transit</h2><div class="grid grid-cols-2 gap-4">${shipment(1042, "$120.00")}${shipment(1043, "$64.00")}</div></section>`)).toEqual([])
+        expect(generic(`<section><h2>Packages in transit</h2><ul class="grid grid-cols-2 gap-4">${shipment(1042, "$120.00").replace(/^<div|div>$/g, (part) => part.replace("div", "li"))}</ul></section>`)).toEqual([])
+        expect(generic('<section><h2>Price history</h2><div class="c-card-bg p-4"><p>Paid $48.00 on Nov 1</p></div><div class="c-card-bg p-4"><p>Paid $32.00 on Oct 1</p></div></section>')).toEqual([])
+        // A plan's own name doesn't undo the pricing title above it
+        expect(quotedFigures(generic('<section><h2>Pricing</h2><div class="grid grid-cols-2 gap-4"><div class="c-card-bg rounded-xl p-6"><h3>Starter</h3><p>$9</p></div></div></section>', "landing")[0])).toEqual(["$9"])
+        // Nor is a product section a record's for a word records use too
+        for (const title of ["Activity kits", "Recent arrivals", "Weekly deliveries", "Statement plants"]) {
+            const product = '<div class="c-card-bg rounded-xl p-6"><h3>Desk plant</h3><p class="t-h2">$28</p><button>Add to cart</button></div>'
+            expect(generic(`<section><h2>${title}</h2>${product}</section>`, "landing"), title).toHaveLength(1)
+        }
+    })
+
+    it("reads product and plan cards built as list items: a stack whose button sells, a card inside, a fill with padding at any size", () => {
+        const landingPage = (body: string) => prices(`<div data-generated-ui><main>${body}</main></div>`, { mode: "initial", pageKind: "landing" })
+        const product = (name: string, price: string) => `<li class="flex flex-col gap-3"><img src="https://placehold.co/400x300" alt=""><a href="#" class="t-label">${name}</a><p class="t-body">${price}</p><button class="c-primary-bg rounded-lg px-4 py-2">Add to cart</button></li>`
+        expect(quotedFigures(landingPage(`<section><h2>Our plants</h2><ul class="grid grid-cols-3 gap-6">${product("Snake Plant", "$32")}${product("ZZ Plant", "$27")}</ul></section>`)[0])).toEqual(["$32", "$27"])
+        const plan = (name: string, price: string) => `<li><div class="c-card-bg rounded-xl p-6"><p class="t-h3">${name}</p><p class="t-h2">${price}</p><p>a month</p><a href="#">Choose ${name}</a></div></li>`
+        expect(quotedFigures(landingPage(`<section><h2>Plans</h2><ul class="grid grid-cols-2 gap-6">${plan("Starter", "$9")}${plan("Grower", "$19")}</ul></section>`)[0])).toEqual(["$9", "$19"])
+        expect(quotedFigures(landingPage('<section><h2>Boxes</h2><ul class="grid grid-cols-2 gap-6"><li class="c-muted-bg md:p-8"><p>Starter</p><p>$9 / month</p></li><li class="c-muted-bg md:p-8"><p>Grower</p><p>$19 / month</p></li></ul></section>')[0])).toEqual(["$9", "$19"])
+    })
+
+    it("takes the other ways a card sells (Order the …, Get the …, Get yours, Add to order, an icon button's label), a pricing title on a div, and a price per unit", () => {
+        for (const verb of ["Order the", "Get the"]) {
+            const html = RUN5_LANDING_INITIAL.replace("Select compact plant", `${verb} compact plant`).replace("Select floor plant", `${verb} floor plant`)
+            expect(quotedFigures(prices(html, run5)[0]), verb).toEqual(["$28", "$54"])
+        }
+        const card = (cta: string) => `<div data-generated-ui><main><div class="c-card-bg rounded-xl p-6"><h3>Desk plant</h3><p class="t-h2">$28</p>${cta}</div></main></div>`
+        for (const cta of ['<a href="#">Order</a>', '<a href="#">Get yours</a>', '<button>Add to order</button>', '<button aria-label="Add to cart" class="c-primary-bg rounded-full p-2">+</button>']) {
+            expect(prices(card(cta), { mode: "initial", pageKind: "generic" }), cta).toHaveLength(1)
+        }
+        const tier = (name: string, price: string) => `<div class="c-card-bg rounded-xl p-6"><h3>${name}</h3><p class="t-h2">${price}</p><a href="#">Get ${name}</a></div>`
+        expect(quotedFigures(prices(`<div data-generated-ui><main><div id="pricing" class="py-16"><h2>Pricing</h2><div class="grid grid-cols-3 gap-6">${tier("Starter", "$9")}${tier("Grower", "$19")}${tier("Studio", "$39")}</div></div></main></div>`, { mode: "initial", pageKind: "landing" })[0])).toEqual(["$9", "$19", "$39"])
+        // Run 3's product cards: "From $24" and "$18 per bag"; "$42", with nothing to say it's sold, is left
+        const run3 = evalRequestFor("eval-2026-11-12/landing-initial.html")
+        const html = readFileSync(new URL("./__fixtures__/eval-2026-11-12/landing-initial.html", import.meta.url), "utf8")
+        expect(quotedFigures(prices(html, validationContextFor(run3), run3.contract)[0])).toEqual(["$24", "$18"])
+    })
+
+    it("never takes a record's Price label for an offer: a description list, a label beside its value", () => {
+        const generic = (body: string) => prices(`<div data-generated-ui><main><section class="c-card-bg rounded-xl p-6"><h2>Order details</h2>${body}</section></main></div>`, { mode: "workflow", pageKind: "generic" })
+        expect(generic("<dl><dt>Item</dt><dd>Monstera Deliciosa</dd><dt>Price</dt><dd>$48.00</dd><dt>Total</dt><dd>$54.50</dd></dl>")).toEqual([])
+        expect(generic('<div class="flex justify-between"><span>Price</span><span>$48.00</span></div><div class="flex justify-between"><span>Total</span><span>$54.50</span></div>')).toEqual([])
+    })
+
+    it("never reads rows built of divs: a listing with a Price column and buy buttons, an activity log, rows laid out as a table", () => {
+        const at = (body: string, pageKind: "generic" | "profile" | "landing") => prices(`<div data-generated-ui><main>${body}</main></div>`, { mode: "initial", pageKind })
+        const listing = [["Monstera Deliciosa", "$48"], ["Snake Plant", "$32"], ["ZZ Plant", "$27.50"], ["Fiddle Leaf Fig", "$64"]]
+            .map(([name, price]) => `<div class="grid grid-cols-3 gap-4 py-3 border-b"><span>${name}</span><span>${price} each</span><button class="c-primary-bg">Add to cart</button></div>`).join("")
+        expect(at(`<section><h2>Listings and prices</h2><div>${listing}</div></section>`, "generic")).toEqual([])
+        const activity = ["Nov 1", "Oct 1", "Sep 1"].map((date) => `<div class="flex justify-between py-2"><span>Renewed the Pro plan</span><span>$29.00</span><span>${date}</span></div>`).join("")
+        expect(at(`<section><h2>Your account</h2><div>${activity}</div></section>`, "profile")).toEqual([])
+        expect(at('<section><h2>Price list</h2><div class="table w-full"><div class="table-row"><div class="table-cell">Monstera</div><div class="table-cell">$48</div></div><div class="table-row"><div class="table-cell">Snake Plant</div><div class="table-cell">$32</div></div></div></section>', "landing")).toEqual([])
+    })
+
+    it("never reads a chart's labels beside its bars: a y-axis column, a row of values under them", () => {
+        const bars = [40, 70, 55, 90].map((height) => `<div class="c-primary-bg w-8" style="height: ${height}%"></div>`).join("")
+        const settingsPage = (card: string) => prices(`<div data-generated-ui><main><section><h2>Plan &amp; billing</h2>${card}</section></main></div>`, { mode: "workflow", pageKind: "settings" })
+        // A y-axis beside the bars, the two alone in their row
+        expect(settingsPage(`<div class="c-card-bg rounded-xl p-6"><h3>This month</h3><div class="flex gap-2"><div class="flex flex-col justify-between h-40"><span>$60</span><span>$30</span><span>$0</span></div><div class="flex items-end gap-2 h-40">${bars}</div></div><button>Upgrade</button></div>`)).toEqual([])
+        // A y-axis as tall as the bars, among the card's other content
+        expect(settingsPage(`<div class="c-card-bg rounded-xl p-6 flex gap-2"><h3>This month</h3><div class="flex flex-col justify-between h-40"><span>$60</span><span>$30</span><span>$0</span></div><div class="flex items-end gap-2 h-40">${bars}</div><button>Upgrade</button></div>`)).toEqual([])
+        // A row of values under the bars, one per bar, in a section titled with a plan word
+        expect(prices(`<div data-generated-ui><main><section><h2>Revenue by plan</h2><div class="flex items-end gap-4 h-40">${bars}</div><div class="flex justify-around"><span>$12k</span><span>$18k</span><span>$30k</span><span>$9k</span></div></section></main></div>`, { mode: "initial", pageKind: "generic" })).toEqual([])
     })
 
     it("stays quick on a long run of digits and commas, written by the model or carried in a refine", () => {

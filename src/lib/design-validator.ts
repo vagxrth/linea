@@ -965,6 +965,11 @@ const TRACK_TINTS = [20, 25, 30, 35, 40, 45, 50, 55, 60] as const
 // The contract role each .c-* fill class paints
 const FILL_ROLE: Record<string, ColorRole> = { ...Object.fromEntries(Object.entries(BACKGROUND_CLASS).map(([role, name]) => [name, role as ColorRole])), "c-input-bg": "input" }
 
+// A bg- class whose color can't be read here but that paints a fill all the same: a variable the page
+// doesn't declare (bg-[var(--c-border)], bg-(--c-border)), or a color-mix() of one. Declared later, by
+// the repair or by hand, it paints, and it can win over a class put beside it.
+const UNREAD_FILL = /^bg-(?:\[(?:color:)?(?:var|color-mix)\(.*\)\]|\(--[\w-]+\))(?:\/.+)?$/
+
 // The classes that paint a track's fill, for a fix to replace: its .c-* fills and bg- utilities that
 // aren't for a state, every one, since one left beside the new class can win over it (a .c-* class is
 // unlayered, and Tailwind puts bg-white after bg-[…]). [] when the track has no fill (a class added
@@ -976,25 +981,32 @@ const fillsOf = (node: HtmlElement, page: Page): string[] | null => {
     const elsewhere = /(^|;)\s*background/i.test(node.attributes.get("style") ?? "")
         || page.sheet.rules.some((rule) => !/(?:^|[\s>+~])\.c-[\w-]+$/.test(rule.text) && rule.declarations.some((declaration) => /^background(?:-color)?$/.test(declaration.property)) && matchesSelector(node, rule.selector))
     if (elsewhere) return null
-    return node.classes.filter((name) => Boolean(FILL_ROLE[name]) || (!isStateClass(name) && (() => {
+    return node.classes.filter((name) => {
+        if (FILL_ROLE[name]) return true
+        if (isStateClass(name)) return false
         const found = utility(name, page.width, variable)
-        return found.applies && found.colors.some((entry) => entry.property === "background-color")
-    })()))
+        const base = (splitOutside(name, ":").pop() ?? "").replace(/^!|!$/g, "")
+        return found.applies && (found.colors.some((entry) => entry.property === "background-color") || UNREAD_FILL.test(base))
+    })
 }
 
 // A list as written: a, b and c
 const listed = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`)
 
-// The color a track turns on to: its peer-checked: fill (peer-checked:!bg-[var(--c-primary)], or
-// peer-checked:c-primary-bg, which a check of its own says never shows), drawn over its card; the
-// contract's primary when it has none (a role="switch" a script turns on)
+// The variants a track's on fill is written under: peer-checked: on a track beside its checkbox, checked:
+// on a checkbox drawn as the track, and aria-checked: or data-[state=checked]: on a role="switch"
+const ON_VARIANT = /^(?:peer-checked|checked|aria-checked|aria-\[checked=true\]|data-\[state=checked\]|data-checked)$/
+
+// The color a track turns on to: its on fill (peer-checked:!bg-[var(--c-primary)], checked:!bg-…,
+// aria-checked:!bg-…, or peer-checked:c-primary-bg, which a check of its own says never shows), drawn
+// over its card; the contract's primary when it has none (a role="switch" a script paints)
 const onColorOf = (node: HtmlElement, page: Page, contract: DesignContract, below: Rgba) => {
     const style = page.styles.get(node)!
     const variable = (name: string) => style.variables.get(name) ?? null
     for (const name of node.classes) {
         const parts = splitOutside(name, ":")
         const base = (parts.pop() ?? "").replace(/^!|!$/g, "")
-        if (parts.length !== 1 || parts[0] !== "peer-checked") continue
+        if (parts.length !== 1 || !ON_VARIANT.test(parts[0])) continue
         if (FILL_ROLE[base]) return contract.colors[FILL_ROLE[base]].toUpperCase()
         const fill = utility(base, page.width, variable).colors.find((entry) => entry.property === "background-color")
         if (fill) return toHex(over(fill.color, below))
@@ -1029,10 +1041,10 @@ const trackFix = (tracks: OffTrack[], contract: DesignContract): TrackFix => {
             hex: toHex(parseColor(`color-mix(in srgb, ${muted} ${share}%, ${card})`)!),
         })),
     ].filter(({ hex }) => !chromatic(hex) && !avoid.has(hex) && onCard(hex) >= MIN_TRACK_CONTRAST && fromOn(hex) >= MIN_ON_OFF_CONTRAST)
-    for (const side of pale ? ["past", "toward"] : ["toward", "past"]) {
-        const found = candidates.find(({ hex }) => sideOf(hex) === side)
-        if (found) return { ...found, card: onCard(found.hex), on: fromOn(found.hex), outline: false }
-    }
+    // On one side of the on color for every track, the side wanted first; then one that's lighter than on
+    // over one card and darker over another (a light card and a dark band) but does on both
+    const found = (pale ? ["past", "toward"] : ["toward", "past"]).map((side) => candidates.find(({ hex }) => sideOf(hex) === side)).find(Boolean) ?? candidates[0]
+    if (found) return { ...found, card: onCard(found.hex), on: fromOn(found.hex), outline: false }
     return { swap: "bg-[var(--c-card)]", value: "var(--c-card)", hex: card, card: onCard(muted), on: fromOn(card), outline: true }
 }
 
@@ -1091,7 +1103,7 @@ const trackIssues = (page: Page, contract: DesignContract): Issue[] => {
         // A 1px border does as well, when the contract's border color shows on their cards
         const border = contract.colors.border.toUpperCase()
         const onCards = Math.min(...found.faint.map(({ surface }) => contrastRatio(border, surface)))
-        const offer = onCards >= MIN_TRACK_CONTRAST ? ` Or keep its fill and give it a 1px border: border border-[var(--c-border)] (${border}, ${onCards.toFixed(2)}:1).` : ""
+        const offer = onCards >= MIN_TRACK_CONTRAST ? ` Or keep its fill and give it a 1px border: border border-[var(--c-border)] (${border}, ${onCards.toFixed(2)}:1)${declarationNote("border-[var(--c-border)]", declared, contract)}.` : ""
         issues.push({
             kind: "switch-track",
             severity: "warning",
@@ -1275,24 +1287,59 @@ const lineText = (node: HtmlElement, page: Page) => {
     return parts.join("").replace(/\s+/g, " ").trim()
 }
 
-// What makes a figure a price on a page that isn't a landing: a period right after it ($48 / month,
-// $32 billed monthly), a lead right before it (from, starting at, billed yearly at), plan words in its
-// own line or in the heading of the card it's in, or a button in its card that sells it (Add to cart).
+// What makes a figure a price: a period or a unit right after it ($48 / month, $18 per bag, $32 billed
+// monthly), a lead right before it (from, starting at, billed yearly at), plan words in its own line or
+// in the heading of the card it's in, or a button in its card that sells it (Add to cart).
 // A plan word elsewhere in the card (an activity list's "Switched to the Pro plan") says nothing about
 // an order total beside it.
-const PERIOD_AFTER = /^\s*(?:\/\s?(?:mo|month|yr|year|wk|week)\b|(?:per|a|an|each|every) (?:month|year|week|user|seat)\b|billed\b|(?:monthly|annually|yearly|weekly)\b)/i
+const PERIOD_AFTER = /^\s*(?:\/\s?(?:mo|month|yr|year|wk|week)\b|per [a-z]+\b|(?:a|an|each|every) (?:month|year|week|user|seat)\b|each\b|billed\b|(?:monthly|annually|yearly|weekly)\b)/i
 const PRICE_LEAD = /\b(?:from|starting at|starts at|only|just|billed (?:\w+ )?at)\s*$/i
 const PLAN_WORDS = /\b(?:plans?|tiers?|subscriptions?|membership|pricing|prices?|upgrade|packages?)\b/i
-// A button or link that sells or starts an offer: Add to cart, Buy, Shop, Order now, Subscribe, Upgrade,
-// Sign up, Get started, Start a free trial, Contact sales, or one that opens with Select, Choose, Pick,
-// Book, Reserve, Join or Claim (run 5's "Select compact plant"). "View order", "Download invoice" or
-// "Get help" beside an amount is a record's or a page's.
-const SELLS = /\b(?:add to (?:cart|bag|basket)|buy|shop|purchase|pre-?order|order (?:now|today|online)|place (?:an |your |the )?order|checkout|check out|subscribe|upgrade|downgrade|sign up|enrol+|change plans?|switch plans?|contact sales|get started|start (?:a |your )?(?:free )?(?:trial|plan|subscription)|try (?:it )?(?:free|for free))\b|^\s*(?:select|choose|pick|book|reserve|join|claim)\b/i
-// A card of its own: its own fill, or a frame and padding, or a title. A pricing grid built as a list
-// keeps its plan cards (<li class="c-card-bg rounded-xl p-6"><h3>Pro</h3>…), where a plain list's rows
-// are a data view's.
-const cardBox = (node: HtmlElement) =>
-    node.classes.includes("c-card-bg") || (padded(node) && node.classes.some((name) => /^!?(?:rounded|border|ring|shadow)(?:-|$)/.test(name))) || headingOf(node) !== ""
+// The same in a figure's own line or the line beside it, without "price": there it's a record's label
+// (Price $48.00 on an order), not a plan's
+const LINE_PLAN_WORDS = /\b(?:plans?|tiers?|subscriptions?|membership|pricing|upgrade|packages?)\b/i
+// A title that names a record, not an offer: a history, a log, (recent) activity, orders, invoices,
+// shipments or usage, or a record's number (Order #1042). What's under it is a data view's, unless the
+// title is a pricing one too (Usage-based pricing). Not words a product section uses too: Activity kits,
+// Recent arrivals, Weekly deliveries, Statement plants.
+const RECORD_TITLE = /\b(?:history|logs?|transactions?|invoices?|receipts?|statements|orders|shipments?|usage|in transit|tracking)\b|\bactivity(?:\s+(?:log|feed))?$|#\s?\d/i
+const OFFER_TITLE = /\b(?:pricing|plans?|tiers?)\b/i
+// A button or link that sells what's in its card, by its words or its aria-label: Add to cart (or bag,
+// basket, order), Buy, Order (now, the …, one), Purchase, Pre-order, Checkout, Subscribe, Get started,
+// Get yours, Get the …, Start a free trial, Contact sales, Shop now or Shop the …, or one that opens with
+// Book, Reserve, Join or Claim, or with Select, Choose or Pick and what's chosen (run 5's "Select compact
+// plant", "Choose Starter"). Not a record's or a page's: View order, Download invoice, Get help, Back to
+// shop, Shop new arrivals, an Upgrade beside a usage record, a bare Select, Choose file.
+const SELLS = new RegExp([
+    String.raw`\b(?:add to (?:cart|bag|basket|order)|buy|purchase|pre-?order|order (?:now|today|online|it|one|yours|the|this|a|an)|place (?:an |your |the )?order|checkout|check out|subscribe|enrol+|change plans?|switch plans?|contact sales|get (?:it|started|yours|one|the)|start (?:a |your )?(?:free )?(?:trial|plan|subscription)|try (?:it )?(?:free|for free)|shop (?:now|today|the|this|these|it))\b`,
+    String.raw`^\s*order\s*$`,
+    String.raw`^\s*(?:book|reserve|join|claim)\b`,
+    String.raw`^\s*(?:select|choose|pick)\s+(?!(?:a |an |the |your |this )?(?:files?|photos?|images?|dates?|times?|payment|method|card|address|account|avatar|folder|all|none|language|theme|country|region)\b)\w`,
+].join("|"), "i")
+const sells = (action: HtmlElement) => SELLS.test(textContent(action)) || SELLS.test(action.attributes.get("aria-label") ?? "")
+// A box drawn as a card around what it holds: the card fill, or padding (for any screen size, md:p-8 too)
+// with a fill or a frame (rounded corners, a full border, a ring, a shadow). A row's border-b and py-3,
+// or a bare flex line, don't make one.
+const boxed = (node: HtmlElement, page: Page) => {
+    if (node.classes.includes("c-card-bg")) return true
+    const bases = node.classes
+        .filter((name) => splitOutside(name, ":").slice(0, -1).every((variant) => /^(?:sm|md|lg|xl|2xl)$/.test(variant)))
+        .map((name) => (splitOutside(name, ":").pop() ?? "").replace(/^!|!$/g, ""))
+    if (!bases.some((name) => /^p[xytrblse]?-(?:[1-9]|0\.5|\[)/.test(name))) return false
+    return painted(node, page) || bases.some((name) => /^(?:rounded(?:-(?!none\b)[\w[\].-]+)?|border(?:-[248])?|ring(?:-\d+)?|shadow(?:-(?!none\b)[\w-]+)?)$/.test(name))
+}
+// The heading that titles a box: one among its first two elements, or the first heading of a title block
+// that opens it (a header, or a div of text only: an intro above a grid, a title beside a View all link).
+// Never one further in (a nested card's).
+const ownTitle = (node: HtmlElement) => {
+    const children = elementChildren(node)
+    for (const child of children.slice(0, 2)) if (/^h[1-4]$/.test(child.tag)) return textContent(child).slice(0, 200)
+    const [first] = children
+    const inner = first && /^(?:header|hgroup|div)$/.test(first.tag) ? elementChildren(first) : []
+    if (inner.length === 0 || !inner.every((child) => /^(?:h[1-6]|p)$/.test(child.tag) || PHRASING.has(child.tag))) return ""
+    const heading = inner.find((child) => /^h[1-4]$/.test(child.tag))
+    return heading ? textContent(heading).slice(0, 200) : ""
+}
 // What a figure is when its label says so, whatever period follows it: a salary, a budget or a balance
 // isn't a price (Desired salary $90k a year, spending passes $500 a month)
 const NOT_PRICE = /\b(?:salar(?:y|ies)|wages?|compensation|stipend|budgets?(?!-)|spend(?:ing)?|spent|balance|income|earnings?|revenue)\b/i
@@ -1329,38 +1376,18 @@ const headingOf = (card: HtmlElement) => {
 }
 
 // Prices the request never gave, in an offer. The copy policy allows a price there only when the brief or
-// the wireframe gives it: a figure with a period after it ($48 / month) or a lead before it (from,
-// starting at), plan words in its line, its card's title or its section's (Pricing, Your plan), or a card
-// around it with a button that sells it (Add to cart, Select). Never a data view's sample values: a
-// table's cells, a list's rows, a chart's labels, or a dashboard. A refine keeps what it was given.
+// the wireframe gives it: a figure with a period or a unit after it ($48 / month, $18 per bag) or a lead
+// before it (from, starting at), plan words in its line or its card's title, a pricing title over it
+// (Pricing, Your plan) with no record's nearer, or its own card's button that sells it (Add to cart,
+// Select compact plant). Never a data view's sample values: a table's or a description list's, a list's
+// or div rows', a chart's labels beside its bars as well as among them, what a record's title is over
+// (Payment history, Order #1042), or a dashboard's. A refine keeps what it was given.
 const priceIssues = (page: Page, context: ValidationContext): Issue[] => {
     const kind = context.pageKind
     if (!kind || kind === "dashboard") return []
     // A workflow page may show the prices its main page shows: those were checked there
     const shown = context.mode === "workflow" && context.previousHtml ? [...context.previousHtml.replace(/<[^>]*>/g, " ").matchAll(MONEY)].map(([found]) => found).join("\n") : ""
     const supplied = suppliedAmounts([context.suppliedText ?? "", context.suppliedFigures ?? "", shown].join("\n"))
-    // Where a figure is a data view's sample value, never an offer's price: a table's cells, a list's rows
-    // (an li, an ARIA row or list item, that isn't a card of its own) and a chart's labels (the box that
-    // holds three or more bars, with no title or button of its own). The prompt asks those to be
-    // realistic, prices included, and never "Contact us". Worked out from the top down, once.
-    const bars = barsOf(page)
-    const charts = new Set<HtmlElement>()
-    for (const [chart, members] of bars.length >= 3 ? chartsOf(page, bars) : []) {
-        if (members.length >= 3 && !elementsOf(chart).some((inner) => /^(?:h[1-4]|button|a)$/.test(inner.tag))) charts.add(chart)
-    }
-    // And a section titled with plan or pricing words (Pricing, Your plan), around a figure at any depth
-    const data = new Map<HtmlElement, boolean>()
-    const pricing = new Map<HtmlElement, boolean>()
-    for (const node of page.all) {
-        const role = node.attributes.get("role")?.trim().toLowerCase() ?? ""
-        const row = (node.tag === "li" || role === "row" || role === "listitem") && !cardBox(node)
-        const view = node.tag === "table" || role === "table" || role === "grid" || role === "treegrid" || row || charts.has(node)
-        data.set(node, view || Boolean(node.parent && data.get(node.parent)))
-        const title = SECTION_TAGS.has(node.tag) ? headingOf(node) : ""
-        pricing.set(node, PLAN_WORDS.test(title) || Boolean(node.parent && pricing.get(node.parent)))
-    }
-    // A figure in a proof band is the proof check's
-    const bands = kind === "landing" ? proofBands(page) : []
     // Which elements hold only a line of text (phrasing inside), worked out from the leaves up: such an
     // element is read as one line, and the phrasing inside it isn't read again on its own
     const line = new Map<HtmlElement, boolean>()
@@ -1373,6 +1400,84 @@ const priceIssues = (page: Page, context: ValidationContext): Issue[] => {
         const priceRow = row && children.length > 1 && children.every((child) => line.get(child)) && children.some((child) => LONE_CURRENCY.test(textContent(child).trim())) && textContent(node).trim().length <= 30
         line.set(node, priceRow || children.every((child) => PHRASING.has(child.tag) && line.get(child)))
     }
+    // Where a figure is a data view's sample value, never an offer's price. The prompt asks those to be
+    // realistic, prices included, and never "Contact us". Worked out from the top down, once.
+    // A chart's labels: the box that holds three or more bars, with no title or button of its own, and the
+    // labels beside it. Beside a box of only the chart and its labels, all of them; beside a card's other
+    // content, a box that lines up with the bars: one label per bar (a row of values under them), or the
+    // bars' own height (a y-axis beside them).
+    const labelsIn = (node: HtmlElement) => {
+        const inside = elementsOf(node)
+        if (inside.some((inner) => /^(?:h[1-6]|button|a|input|select|textarea|img)$/.test(inner.tag) || ownText(inner).length > 16)) return -1
+        return inside.filter((inner) => ownText(inner)).length
+    }
+    const bars = barsOf(page)
+    const chartParts = new Set<HtmlElement>()
+    for (const [chart, members] of bars.length >= 3 ? chartsOf(page, bars) : []) {
+        if (members.length < 3 || elementsOf(chart).some((inner) => /^(?:h[1-4]|button|a)$/.test(inner.tag))) continue
+        chartParts.add(chart)
+        const height = chart.classes.find((name) => /^h-(?:\d+|\[[^\]]+\])$/.test(name))
+        let region = chart
+        for (let step = 0; step < 3 && region.parent && region.parent.tag !== ROOT; step++) {
+            const others = elementChildren(region.parent).filter((child) => child !== region)
+            const counts = others.map(labelsIn)
+            if (counts.every((count) => count >= 0)) {
+                others.forEach((other) => chartParts.add(other))
+                region = region.parent
+                chartParts.add(region)
+                continue
+            }
+            others.forEach((other, at) => {
+                if (counts[at] >= 0 && (counts[at] === members.length || (height !== undefined && other.classes.includes(height)))) chartParts.add(other)
+            })
+            break
+        }
+    }
+    // A list's rows: an li or ARIA list item that is one line, or laid out across (a name, an amount, a date
+    // side by side), or anything else that isn't a card. A card is a box drawn as one or holding one, one
+    // with a title, or a stack (an image, a name, a price, then its button) whose button sells it.
+    const titledInside = (node: HtmlElement) => elementsOf(node).some((inner) => /^h[1-4]$/.test(inner.tag))
+    const listRow = (node: HtmlElement) => {
+        if (boxed(node, page) || elementsOf(node).some((inner) => inner !== node && /^(?:div|section|article|aside)$/.test(inner.tag) && boxed(inner, page))) return false
+        if (titledInside(node)) return false
+        if (line.get(node) || sideBySide(node, page)) return true
+        return !elementsOf(node).some((inner) => /^(?:button|a)$/.test(inner.tag) && sells(inner))
+    }
+    // Rows built of divs (a listing, an activity log): three or more siblings of one shape (the same tag and
+    // classes), each laid out across, that aren't cards and hold no title
+    const rows = new Set<HtmlElement>()
+    for (const node of page.all) {
+        const shapes = new Map<string, HtmlElement[]>()
+        for (const child of elementChildren(node)) {
+            if (PHRASING.has(child.tag) && child.tag !== "a") continue
+            const shape = `${child.tag}|${child.classes.join(" ")}`
+            const group = shapes.get(shape)
+            if (group) group.push(child)
+            else shapes.set(shape, [child])
+        }
+        for (const members of shapes.values()) {
+            if (members.length >= 3 && members.every((member) => sideBySide(member, page) && !boxed(member, page) && !titledInside(member))) members.forEach((member) => rows.add(member))
+        }
+    }
+    // What the nearest title over a figure makes of it: a record's (Payment history, Recent activity, Order
+    // #1042, Packages in transit) a data view's value, a pricing or plan title's (Pricing, Your plan) an
+    // offer's. A name (a plan's, a product's) leaves what the title above it says.
+    const titled = new Map<HtmlElement, "record" | "pricing" | null>()
+    // A data view: a table, a description list or a grid, a list's or div rows, anything laid out as a
+    // table (Tailwind's table, table-row), a chart's parts, or what a record's title is over
+    const data = new Map<HtmlElement, boolean>()
+    for (const node of page.all) {
+        const title = node.tag === ROOT || /^(?:body|html)$/.test(node.tag) ? "" : ownTitle(node)
+        const own = !title ? null : RECORD_TITLE.test(title) && !OFFER_TITLE.test(title) ? "record" : PLAN_WORDS.test(title) ? "pricing" : null
+        titled.set(node, own ?? (node.parent ? titled.get(node.parent) ?? null : null))
+        const role = node.attributes.get("role")?.trim().toLowerCase() ?? ""
+        const display = page.styles.get(node)?.values.get("display")?.trim() ?? ""
+        const row = role === "row" || ((node.tag === "li" || role === "listitem") && listRow(node)) || rows.has(node)
+        const view = /^(?:table|dl)$/.test(node.tag) || /^(?:table|grid|treegrid)$/.test(role) || /^table/.test(display) || row || chartParts.has(node) || titled.get(node) === "record"
+        data.set(node, view || Boolean(node.parent && data.get(node.parent)))
+    }
+    // A figure in a proof band is the proof check's
+    const bands = kind === "landing" ? proofBands(page) : []
     // The line next to an element on either side, for a figure alone in its own (<p>$48</p><p>per
     // month</p>): only a neighbor that is itself one line of text, so no figure reads a whole block
     const places = new Map<HtmlElement, { before: HtmlElement | undefined; after: HtmlElement | undefined }>()
@@ -1385,7 +1490,7 @@ const priceIssues = (page: Page, context: ValidationContext): Issue[] => {
         const read = (sibling: HtmlElement | undefined) => (sibling && line.get(sibling) && !NOT_COPY.has(sibling.tag) ? lineText(sibling, page) : "")
         return { before: read(before), after: read(after) }
     }
-    // The heading of the nearest card around a figure that has one, and whether a card around it sells it
+    // The heading of the nearest card around a figure that has one
     const headings = new Map<HtmlElement, string>()
     const headingAbove = (node: HtmlElement) => {
         for (const card of cardsAround(node)) {
@@ -1394,11 +1499,20 @@ const priceIssues = (page: Page, context: ValidationContext): Issue[] => {
         }
         return ""
     }
-    const selling = new Map<HtmlElement, boolean>()
+    // Whether a figure's own card sells it: the nearest box around it with buttons or links decides (a
+    // product card's Add to cart, a record's View order), never a box of two or more cards (a grid, whose
+    // buttons are its cards'), nor past a section, nor the page's (a nav's Shop link)
+    const selling = new Map<HtmlElement, boolean | null>()
     const sold = (node: HtmlElement) => {
-        for (const card of cardsAround(node)) {
-            if (!selling.has(card)) selling.set(card, elementsOf(card).some((inner) => /^(?:button|a)$/.test(inner.tag) && SELLS.test(textContent(inner))))
-            if (selling.get(card)) return true
+        for (let at = node.parent; at && at.tag !== ROOT && !/^(?:main|body|html)$/.test(at.tag); at = at.parent) {
+            if (!selling.has(at)) {
+                const cards = elementChildren(at).filter((child) => child.tag === "li" || (/^(?:div|section|article|aside)$/.test(child.tag) && boxed(child, page))).length
+                const actions = cards >= 2 ? [] : elementsOf(at).filter((inner) => /^(?:button|a)$/.test(inner.tag))
+                selling.set(at, cards >= 2 ? false : actions.length === 0 ? null : actions.some(sells))
+            }
+            const found = selling.get(at)
+            if (typeof found === "boolean") return found
+            if (SECTION_TAGS.has(at.tag)) return false
         }
         return false
     }
@@ -1428,8 +1542,8 @@ const priceIssues = (page: Page, context: ValidationContext): Issue[] => {
             // Labelled as a salary, a budget or a balance, by its line or the line above it, and not led
             // in or named as a plan's
             const label = `${neighbors(node).before} ${own.before}`.trim().slice(-60)
-            if (NOT_PRICE.test(label) && !PRICE_LEAD.test(before) && !PLAN_WORDS.test(`${own.before} ${own.after}`)) continue
-            const offered = PERIOD_AFTER.test(after) || PRICE_LEAD.test(before) || PLAN_WORDS.test(`${before} ${after}`) || PLAN_WORDS.test(headingAbove(node)) || pricing.get(node) || sold(node)
+            if (NOT_PRICE.test(label) && !PRICE_LEAD.test(before) && !LINE_PLAN_WORDS.test(`${own.before} ${own.after}`)) continue
+            const offered = PERIOD_AFTER.test(after) || PRICE_LEAD.test(before) || LINE_PLAN_WORDS.test(`${before} ${after}`) || PLAN_WORDS.test(headingAbove(node)) || titled.get(node) === "pricing" || sold(node)
             if (!offered) continue
             invented.set(amount, { figure, node })
         }

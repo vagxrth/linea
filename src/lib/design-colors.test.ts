@@ -62,6 +62,12 @@ describe("parseColor", () => {
         expect(parseColor("color-mix(in srgb, #FF0000 40%, #0000FF 40%)")).toEqual({ r: 128, g: 0, b: 128, a: 0.8 })
         // A see-through color counts for less of the mix
         expect(parseColor("color-mix(in srgb, transparent, #FFFFFF)")).toEqual({ r: 255, g: 255, b: 255, a: 0.5 })
+        // A percentage inside a color is the color's own, not its share: the same #6B6A6B, written three ways
+        for (const muted of ["#6B6A6B", "hsl(300 0.5% 41.8%)", "rgb(42% 41.6% 42%)"]) {
+            expect(hex(`color-mix(in srgb, ${muted} 30%, #FBFAF7)`), muted).toBe("#D0CFCD")
+            expect(hex(`color-mix(in srgb, 30% ${muted}, #FBFAF7)`), muted).toBe("#D0CFCD")
+        }
+        expect(hex("color-mix(in srgb, #6B6A6B, rgb(98.43% 98.04% 96.86%) 70%)")).toBe("#D0CFCD")
         // Not srgb, not two colors, or a color it can't read
         for (const value of ["color-mix(in oklab, #000, #fff)", "color-mix(in srgb, #000)", "color-mix(in srgb, var(--x) 30%, #fff)", "color-mix(in srgb, #000 120%, #fff)"]) expect(parseColor(value), value).toBeNull()
     })
@@ -85,8 +91,13 @@ describe("tailwindColor", () => {
         expect(tailwindColor(tint, (name) => (name === "--c-card" ? "#FBFAF7" : null))).toBeNull()
         // Unread, as the check for colors off the palette reads classes: a mix of the contract's variables
         expect(tailwindColor(tint)).toBeNull()
-        // A fallback stands in for a variable that isn't set
+        // A fallback stands in for a variable that isn't set, one with parentheses or a var() of its own too
         expect(toHex(tailwindColor("[color-mix(in_srgb,var(--c-x,#000000)_50%,#FFFFFF)]")!.color)).toBe("#808080")
+        const onlyCard = (name: string) => (name === "--c-card" ? "#FBFAF7" : null)
+        expect(toHex(tailwindColor("[color-mix(in_srgb,var(--c-muted-foreground,rgb(107_106_107))_30%,var(--c-card))]", onlyCard)!.color)).toBe("#D0CFCD")
+        expect(toHex(tailwindColor("[color-mix(in_srgb,var(--c-muted-foreground)_30%,var(--c-background,var(--c-card)))]", (name) => variables[name] ?? null)!.color)).toBe("#D0CFCD")
+        expect(toHex(tailwindColor("[var(--c-background,var(--c-card))]", onlyCard)!.color)).toBe("#FBFAF7")
+        expect(tailwindColor("[var(--c-background,var(--c-x))]", onlyCard)).toBeNull()
     })
 
     it("resolves palette, white and black, with an opacity", () => {

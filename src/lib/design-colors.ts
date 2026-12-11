@@ -96,9 +96,26 @@ const angle = (value: string) => {
     return amount
 }
 
+// A value's words at its own level: hsl(300 0.5% 41.8%) 30% is two words, the color and its share
+const topLevelWords = (text: string) => {
+    const words: string[] = []
+    let [depth, current] = [0, ""]
+    for (const char of text.trim()) {
+        if (char === "(") depth++
+        else if (char === ")") depth--
+        if (depth === 0 && /\s/.test(char)) {
+            if (current) words.push(current)
+            current = ""
+        } else current += char
+    }
+    if (current) words.push(current)
+    return words
+}
+
 // color-mix(in srgb, A p%, B q%)'s two colors mixed as a browser mixes them: each weighted by its share
 // and its alpha, the shares made to add up to 100%, and any total under 100% taken off the alpha. A share
-// left out is what the other leaves; both left out, half each.
+// left out is what the other leaves; both left out, half each. A share is a percentage beside its color,
+// never one inside it (hsl(300 0.5% 41.8%) has none).
 const srgbMix = (inside: string): Rgba | null => {
     const parts: string[] = []
     let [depth, start] = [0, 0]
@@ -113,8 +130,9 @@ const srgbMix = (inside: string): Rgba | null => {
     parts.push(inside.slice(start))
     if (parts.length !== 2) return null
     const sides = parts.map((part) => {
-        const share = /(?:^|\s)([\d.]+)%(?:\s|$)/.exec(part.trim())
-        return { color: parseColor(share ? part.trim().replace(share[0], " ") : part), share: share ? Number(share[1]) / 100 : null }
+        const words = topLevelWords(part)
+        const at = words.findIndex((word, index) => (index === 0 || index === words.length - 1) && /^[\d.]+%$/.test(word))
+        return { color: parseColor(words.filter((_, index) => index !== at).join(" ")), share: at === -1 ? null : Number(words[at].slice(0, -1)) / 100 }
     })
     const [first, second] = sides
     if (!first.color || !second.color) return null
@@ -273,19 +291,31 @@ export const tailwindColor = (name: string, variable: (name: string) => string |
     // Arbitrary values: [#0F766E], [rgb(15_118_110)], [color:var(--x)], [var(--x)], and v4's (--x)
     const arbitrary = /^\[(?:color:)?(.+)\]$/.exec(base)?.[1]?.replace(/_/g, " ") ?? (/^\((--[\w-]+)\)$/.exec(base) ? `var(${base.slice(1, -1)})` : null)
     if (arbitrary === null) return null
-    const variableName = /^var\((--[\w-]+)(?:,\s*(.+))?\)$/.exec(arbitrary.trim())
-    const value = variableName ? variable(variableName[1]) ?? variableName[2] ?? null : withVariables(arbitrary, variable)
+    const value = withVariables(arbitrary.trim(), variable)
     return value === null ? null : withOpacity(parseColor(value))
 }
 
 // A value with each var() in it read (color-mix(in srgb, var(--c-muted-foreground) 30%, var(--c-card))
-// as the colors those hold), or null when one isn't set and has no fallback
-const withVariables = (value: string, variable: (name: string) => string | null) => {
-    let missing = false
-    const read = value.replace(/var\((--[\w-]+)(?:,\s*([^()]*))?\)/g, (_, name: string, fallback?: string) => {
-        const found = variable(name) ?? fallback?.trim() ?? null
-        if (found === null) missing = true
-        return found ?? ""
-    })
-    return missing ? null : read
+// as the colors those hold), a fallback taken when one isn't set, itself read the same way (var(--c-card,
+// var(--c-background)), var(--x, rgb(107 106 107))); null when one isn't set and has no fallback
+const withVariables = (value: string, variable: (name: string) => string | null): string | null => {
+    let read = ""
+    let at = 0
+    for (let start = value.indexOf("var(", at); start !== -1; start = value.indexOf("var(", at)) {
+        read += value.slice(at, start)
+        // Its closing parenthesis, and the comma before its fallback, at its own depth
+        let [depth, comma, end] = [0, -1, -1]
+        for (let index = start + 3; index < value.length && end === -1; index++) {
+            if (value[index] === "(") depth++
+            else if (value[index] === ")" && --depth === 0) end = index
+            else if (value[index] === "," && depth === 1 && comma === -1) comma = index
+        }
+        if (end === -1) return null
+        const name = value.slice(start + 4, comma === -1 ? end : comma).trim()
+        const found = variable(name) ?? (comma === -1 ? null : withVariables(value.slice(comma + 1, end).trim(), variable))
+        if (found === null) return null
+        read += found
+        at = end + 1
+    }
+    return read + value.slice(at)
 }
