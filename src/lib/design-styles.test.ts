@@ -85,6 +85,20 @@ describe("the cascade in a design's frame", () => {
         expect(compareClassNames("bg-[var(--c-x)]", "bg-white")).toBeLessThan(0)
     })
 
+    it("splits a border shorthand in the <style> block into its width, style and color, as the browser draws it", () => {
+        const page = styled('<div style="--line: #ABCDEF"><style>.a { border: 1px solid #B9AB9E } .b { border: thin dashed var(--line) } .c { border: 2px #123456 } .d { border: none } .e { border-top: solid color-mix(in srgb, #615C5E 30%, #E3D6C9) } .f { border: 1px solid #B9AB9E; border-color: #000000 }</style><p class="a">A</p><p class="b">B</p><p class="c">C</p><p class="d">D</p><p class="e">E</p><p class="f">F</p></div>')
+        const border = (text: string, side = "border") => ["width", "style", "color"].map((part) => page.style(text).values.get(`${side}-${part}`))
+        expect(border("A")).toEqual(["1px", "solid", "#B9AB9E"])
+        expect(border("B")).toEqual(["1px", "dashed", "#ABCDEF"])
+        // With no style, or none, nothing is drawn
+        expect(border("C")[0]).toBe("0")
+        expect(border("D")[0]).toBe("0")
+        // A side's, 3px when no width is given
+        expect(border("E", "border-top")).toEqual(["3px", "solid", "color-mix(in srgb, #615C5E 30%, #E3D6C9)"])
+        // A longhand after it wins
+        expect(border("F")).toEqual(["1px", "solid", "#000000"])
+    })
+
     it("lets a background shorthand in the <style> block override a bg- class", () => {
         const page = styled('<div><style>.card { background: #FFFFFF }</style><div class="card bg-slate-900"><p>A</p></div></div>')
         expect(page.colors("A")!.surface).toBe("#FFFFFF")

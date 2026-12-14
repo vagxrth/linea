@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { describe, expect, it } from "vitest"
-import { FRAME_BACKDROP, FRAME_TEXT, LINEA_THEME_COLORS, TAILWIND_PALETTE, TAILWIND_SHADES, colorsIn, oklchToRgb, over, parseColor, tailwindColor, toHex } from "./design-colors"
+import { FRAME_BACKDROP, FRAME_TEXT, LINEA_THEME_COLORS, TAILWIND_PALETTE, TAILWIND_SHADES, colorsIn, oklchToRgb, over, parseColor, rgbToOklch, tailwindColor, toHex } from "./design-colors"
 
 const hex = (value: string) => {
     const color = parseColor(value)
@@ -80,6 +80,38 @@ describe("parseColor", () => {
 
     it("draws a see-through color over another", () => {
         expect(toHex(over({ r: 0, g: 0, b: 0, a: 0.5 }, { r: 255, g: 255, b: 255, a: 1 }))).toBe("#808080")
+    })
+})
+
+describe("rgbToOklch", () => {
+    const oklch = (hex: string) => rgbToOklch(parseColor(hex)!)
+
+    it("gives OKLCH as its reference does: pure red, white and black", () => {
+        expect(oklch("#FF0000").lightness).toBeCloseTo(0.628, 3)
+        expect(oklch("#FF0000").chroma).toBeCloseTo(0.2577, 4)
+        expect(oklch("#FF0000").hue).toBeCloseTo(29.23, 2)
+        expect(oklch("#FFFFFF")).toMatchObject({ hue: 0 })
+        expect(oklch("#FFFFFF").lightness).toBeCloseTo(1, 4)
+        expect(oklch("#FFFFFF").chroma).toBeLessThan(1e-4)
+        expect(oklch("#000000")).toEqual({ lightness: 0, chroma: 0, hue: 0 })
+    })
+
+    it("undoes oklchToRgb on Tailwind's grays, to within what 8-bit channels keep", () => {
+        for (const family of ["slate", "gray", "zinc", "neutral", "stone"]) {
+            for (const shade of TAILWIND_PALETTE[family]) {
+                const [lightness, chroma, hue] = shade.split(" ").map(parseFloat)
+                const back = rgbToOklch(oklchToRgb(lightness / 100, chroma, hue))
+                expect(back.lightness, `${family} ${shade}`).toBeCloseTo(lightness / 100, 2)
+                expect(Math.abs(back.chroma - chroma), `${family} ${shade}`).toBeLessThan(0.004)
+            }
+        }
+    })
+
+    it("puts the grays under 0.05 chroma, warm and cool, and the colors at or over it", () => {
+        // slate-200, slate-100, slate-400, slate-500, gray-300, run 4's muted fill and muted text, run 5's beige border
+        for (const hex of ["#E2E8F0", "#F1F5F9", "#94A3B8", "#64748B", "#D1D5DB", "#EEEDEA", "#6B6A6B", "#CDBFB2"]) expect(oklch(hex).chroma, hex).toBeLessThan(0.05)
+        // run 4's green primary, run 5's green secondary and terracotta primary, teal-300, teal-700, a tan accent
+        for (const hex of ["#4F6F52", "#5F9873", "#C58066", "#5EEAD4", "#0F766E", "#C9A27E"]) expect(oklch(hex).chroma, hex).toBeGreaterThanOrEqual(0.05)
     })
 })
 

@@ -1,7 +1,7 @@
 import { BANNED_COPY_WORDS } from "../prompts/design"
 import { COLOR_ROLES, CONTRAST_PAIRS, LARGE_TEXT_CONTRAST, NORMAL_TEXT_CONTRAST, contrastRatio, luminance, type ColorRole, type DesignContract } from "./design-contract"
-import { colorsIn, over, parseColor, tailwindColor, toHex, type Rgba } from "./design-colors"
-import { computeStyles, drawnColors, matchesSelector, parseDeclarations, parseStylesheet, splitOutside, utility, type ComputedStyle } from "./design-styles"
+import { colorsIn, over, parseColor, rgbToOklch, tailwindColor, toHex, type Rgba } from "./design-colors"
+import { compareClassNames, computeStyles, drawnColors, matchesSelector, parseDeclarations, parseSelector, parseStylesheet, resolveVariables, splitOutside, styleWithClasses, utility, type ComputedStyle, type Declaration, type StyleRule } from "./design-styles"
 import { clipText, describeElement, elementChildren, elementsOf, isWithin, nearestLandmark, ownText, parseHtml, textContent, ROOT, type HtmlElement, type HtmlNode } from "./html-tree"
 
 // Checks a finished design for what a reader would call broken, without judging taste: text that
@@ -258,15 +258,16 @@ const lineReplacement = (name: string, inLayer = false) => {
     return null
 }
 
-// A color for the element's own border, without the !: plain (border-gray-200, border-l-[var(--c-primary)])
-// or for a state or a screen size (focus:border-[var(--c-primary)], md:border-gray-200), not a knob's
-// (after:border-gray-300). A c-border on the same element wins over every one of them.
+// A color for the element's own border, without the !: plain (border-gray-200, border-l-[var(--c-primary)],
+// an outline's border-[color-mix(…)]) or for a state or a screen size (focus:border-[var(--c-primary)],
+// md:border-gray-200), not a knob's (after:border-gray-300). A c-border on the same element wins over every
+// one of them.
 const ownBorderColor = (name: string) => {
     const parts = splitOutside(name, ":")
     const base = parts.pop() ?? ""
     const value = /^border(?:-[xytrblse])?-(.+)$/.exec(base)?.[1]
     if (!value || /^!|!$/.test(base) || parts.some((variant) => PSEUDO_ELEMENT.test(variant))) return null
-    return tailwindColor(value) || /^\[(?:color:)?(?:var\(--|#|rgba?\(|hsla?\(|oklch\()/.test(value) ? { variant: parts.length > 0 } : null
+    return tailwindColor(value) || /^\[(?:color:)?(?:var\(--|#|rgba?\(|hsla?\(|oklch\(|color-mix\()/.test(value) ? { variant: parts.length > 0 } : null
 }
 
 // Whether the page's <style> writes a contract class's rule (.c-border { border-color: … }), which is
@@ -934,27 +935,99 @@ const isTrack = (node: HtmlElement, page: Page) => {
     return width === null || height === null || width > height
 }
 
+// Tailwind 4's border classes: a width (border, border-2, border-[1px]) sets border-style to the
+// --tw-border-style a style class (border-none, border-solid) sets, solid when none does
+const BORDER_WIDTH_CLASS = /^border(?:-(\d+(?:\.\d+)?)|-\[(\d*\.?\d+(?:px|rem)|thin|medium|thick)\])?$/
+const BORDER_STYLE_CLASS = /^border-(none|hidden|solid|dashed|dotted|double)$/
+// A CSS border width in px (1px, thin, 0.0625rem), its narrowest side's when it gives several
+const BORDER_KEYWORD: Record<string, number> = { thin: 1, medium: 3, thick: 5 }
+const borderPx = (value: string) => Math.min(...value.trim().split(/\s+/).map((part) => BORDER_KEYWORD[part.toLowerCase()] ?? parseFloat(part) * (/rem$/i.test(part) ? 16 : 1)))
+const hides = (line: string) => line.trim().split(/\s+/).some((part) => /^(?:none|hidden)$/i.test(part))
+
+// A track's border classes that apply when off, in the order they apply: the last of a kind wins, one
+// with the ! over any without (a state's, a knob's after:, never)
+const borderClassesOf = (node: HtmlElement, page: Page) => {
+    const style = page.styles.get(node)!
+    const variable = (name: string) => style.variables.get(name) ?? null
+    const attribute = (name: string) => node.attributes.get(name)
+    return node.classes
+        .map((name) => ({ name, base: (splitOutside(name, ":").pop() ?? "").replace(/^!|!$/g, ""), ...utility(name, page.width, variable, attribute) }))
+        .filter((item) => item.applies && (BORDER_WIDTH_CLASS.test(item.base) || BORDER_STYLE_CLASS.test(item.base)))
+        .sort((a, b) => Number(a.important) - Number(b.important) || a.rank - b.rank || compareClassNames(a.base, b.base))
+}
+
+// The --tw-border-style a track's classes set, which every border class of its draws with
+const twBorderStyle = (node: HtmlElement, page: Page) => {
+    const style = borderClassesOf(node, page).findLast(({ base }) => BORDER_STYLE_CLASS.test(base))
+    return style ? BORDER_STYLE_CLASS.exec(style.base)![1] : "solid"
+}
+
+// A track's classes once the repair has swapped its gray lines for the contract's border color, as the
+// gray-line warning on the same page tells it to (border-gray-300 for c-border, or for
+// border-[var(--c-border)] beside another border color); those in the palette aren't swapped
+const withLinesSwapped = (node: HtmlElement, page: Page, contract: DesignContract) => {
+    const palette = new Set(Object.values(contract.colors).map((hex) => hex.toUpperCase()))
+    const borders = node.classes.map(ownBorderColor).filter((found) => found !== null)
+    const otherBorder = borders.length > 1 || borders.some((found) => found.variant)
+    return node.classes.map((name) => {
+        if (!isNeutralLine(name) || isStateClass(name)) return name
+        const color = utility(name, page.width).colors[0]?.color
+        return color && !palette.has(toHex(color)) ? lineReplacement(name, otherBorder) ?? name : name
+    })
+}
+
 // A track with its own border that shows on the card: a 1px line is enough to show where the switch is,
 // if, drawn over the card, it's as far from it as a track would have to be (border-transparent or
-// border-black/5 doesn't set it apart)
-const bordered = (node: HtmlElement, style: ComputedStyle, below: Rgba) => {
-    const width = node.classes.some((name) => /^!?border(-[248])?!?$/.test(name)) || parseFloat(style.values.get("border-width") ?? style.values.get("border-top-width") ?? "0") > 0
-    const color = colorsIn(style.values.get("border-color") ?? style.values.get("border-top-color") ?? "")[0]?.color
-    return width && Boolean(color) && contrastRatio(toHex(over(color!, below)), toHex(below)) >= MIN_TRACK_CONTRAST
+// border-black/5 doesn't set it apart). Its width and style as the browser draws them: Tailwind's last
+// width class (border-2 after border-0, which comes after border), drawn in the --tw-border-style its
+// style classes set (border-none hides even an !border, unless an !border-solid pins it); the page's own
+// CSS wins over a class without the !, a class with the ! over the CSS, and an inline style with the !
+// over both. A border-top alone doesn't outline it. Its color as drawn once the same repair has swapped
+// its gray lines for the contract's border color: whatever wins then, a later class, a dark: one, the
+// page's CSS or an inline style, as the browser picks it.
+const bordered = (node: HtmlElement, page: Page, below: Rgba, contract: DesignContract) => {
+    const style = page.styles.get(node)!
+    const classes = borderClassesOf(node, page)
+    const widthClass = classes.findLast(({ base }) => BORDER_WIDTH_CLASS.test(base))
+    const styleClass = classes.findLast(({ base }) => BORDER_STYLE_CLASS.test(base))
+    const tw = twBorderStyle(node, page)
+    const classWidth = widthClass ? (([, px, arbitrary]) => (px !== undefined ? Number(px) : arbitrary !== undefined ? borderPx(arbitrary) : 1))(BORDER_WIDTH_CLASS.exec(widthClass.base)!) : undefined
+    // An inline style with the ! wins over everything
+    let [pinnedWidth, pinnedLine]: (string | undefined)[] = [undefined, undefined]
+    for (const { property, value } of parseDeclarations(node.attributes.get("style") ?? "").filter(({ important }) => important)) {
+        if (property === "border-width") pinnedWidth = value
+        else if (property === "border-style") pinnedLine = value
+        else if (property === "border") {
+            const parts = splitOutside(value.trim().replace(/\s+/g, " "), " ").filter(Boolean)
+            pinnedLine = parts.find((part) => BORDER_STYLE_CLASS.test(`border-${part.toLowerCase()}`)) ?? "none"
+            pinnedWidth = hides(pinnedLine) ? "0" : parts.find((part) => /^(?:\d|\.|thin|medium|thick)/i.test(part)) ?? "medium"
+        }
+    }
+    const [cssWidth, cssLine] = [style.values.get("border-width"), style.values.get("border-style")]
+    const important = Boolean(widthClass?.important || styleClass?.important)
+    const width = pinnedWidth !== undefined ? borderPx(pinnedWidth)
+        : widthClass?.important ? classWidth!
+            : cssWidth !== undefined ? borderPx(cssWidth)
+                : classWidth ?? 0
+    const line = pinnedLine ?? (important ? tw : cssLine ?? tw)
+    if (!(width > 0) || hides(line)) return false
+    const parent = page.styles.get(node.parent!)!
+    // The contract's border color as the gray-line warning has it declared when the page doesn't
+    const variables = parent.variables.has("--c-border") ? parent : { ...parent, variables: new Map([...parent.variables, ["--c-border", contract.colors.border]]) }
+    const repaired = styleWithClasses(node, withLinesSwapped(node, page, contract), variables, page.sheet, page.width)
+    const written = repaired.values.get("border-color") ?? ""
+    const color = /^\s*currentcolor\s*$/i.test(written) ? repaired.color : parseColor(written) ?? colorsIn(written)[0]?.color
+    return Boolean(color) && contrastRatio(toHex(over(color!, below)), toHex(below)) >= MIN_TRACK_CONTRAST
 }
 
 // How far an off track has to stand from the color it turns on to, or off and on look alike
 export const MIN_ON_OFF_CONTRAST = 2
 
-// A color that reads as a color, not a gray: HSL saturation over 15%. Near white and near black that runs
-// high for colors that look gray (slate-200 is 32%, run 5's warm card 32%), so it also takes a spread of
-// a tenth between its channels.
-const chromatic = (hex: string) => {
-    const [r, g, b] = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255)
-    const [high, low] = [Math.max(r, g, b), Math.min(r, g, b)]
-    const saturation = high === low ? 0 : (high - low) / (1 - Math.abs(high + low - 1))
-    return saturation > 0.15 && high - low >= 0.1
-}
+// The OKLCH chroma under which a color reads as a gray, not a color: how far from gray it looks, alike at
+// any lightness. Tailwind's slates (slate-500 is 0.041) and run 5's warm beiges (#CDBFB2, 0.024) are
+// neutral; run 4's muted green primary (#4F6F52, 0.059) and its tan accent (#C9A27E, 0.067) aren't.
+export const NEUTRAL_CHROMA = 0.05
+const neutral = (hex: string) => rgbToOklch(parseColor(hex)!).chroma < NEUTRAL_CHROMA
 
 // Contract colors an off track can be drawn in, in order: neutrals only. Secondary may be any hue (green on
 // run 5's contract, where an off switch would read as on), and primary and accent are what "on" looks like.
@@ -999,6 +1072,21 @@ const listed = (items: string[]) => (items.length < 2 ? items.join("") : `${item
 // on a checkbox drawn as the track, and aria-checked: or data-[state=checked]: on a role="switch"
 const ON_VARIANT = /^(?:peer-checked|checked|aria-checked|aria-\[checked=true\]|data-\[state=checked\]|data-checked)$/
 
+// A page rule read as on: its selector with :checked and an on attribute ([aria-checked="true"],
+// [data-state=checked]) taken out, whether its own element has to be checked, and its specificity counting a
+// :checked; null for a rule with no on state, or one only when not checked. Read once per rule, not per track.
+type OnRule = { selector: NonNullable<ReturnType<typeof parseSelector>>; checksItself: boolean; specificity: number } | null
+const ON_RULES = new WeakMap<StyleRule, OnRule>()
+const onRuleOf = (rule: StyleRule): OnRule => {
+    if (ON_RULES.has(rule)) return ON_RULES.get(rule)!
+    const on = rule.text.replace(/:checked\b/gi, "").replace(/\[\s*(aria-checked|data-state)\s*=\s*(["']?)(?:true|checked)\2\s*\]/gi, "[$1]")
+    const subject = splitOutside(rule.text.trim().replace(/\s*([>+~])\s*/g, " "), " ").pop() ?? ""
+    const selector = /:not\([^)]*checked/i.test(rule.text) || on === rule.text ? null : parseSelector(on)
+    const read = selector && { selector, checksItself: /:checked\b/i.test(subject), specificity: rule.specificity + 100 * (rule.text.match(/:checked\b/gi)?.length ?? 0) }
+    ON_RULES.set(rule, read)
+    return read
+}
+
 // The color a track turns on to: its on fill (peer-checked:!bg-[var(--c-primary)], checked:!bg-…,
 // aria-checked:!bg-…, or peer-checked:c-primary-bg, which a check of its own says never shows), drawn
 // over its card, or the contract's color for a variable the page doesn't declare yet (the check for that
@@ -1017,42 +1105,134 @@ const onColorOf = (node: HtmlElement, page: Page, contract: DesignContract, belo
         const color = named ? (contract.colors as Record<string, string>)[roleOfVariable(named[1] ?? named[2])] : undefined
         if (color) return color.toUpperCase()
     }
+    // Or the page's own CSS for it when on (input:checked + .slider, .toggle[aria-checked="true"]): of the
+    // rules that match it read as on, the one the cascade picks, by specificity (a :checked counts, though
+    // the check reads it as a state the page is never in) and then order. A :checked on the track itself
+    // only when it's an input; a <div> is never checked. And only when it wins over the track's off fill:
+    // an inline style, an !bg- class or a stronger rule for it keeps the fill when on.
+    const background = ({ property }: { property: string }) => /^background(?:-color)?$/.test(property)
+    let best: { declaration: Declaration; specificity: number; order: number } | null = null
+    for (const rule of page.sheet.rules) {
+        const read = onRuleOf(rule)
+        if (!read || (read.checksItself && node.tag !== "input")) continue
+        const declaration = matchesSelector(node, read.selector) ? rule.declarations.findLast(background) : undefined
+        if (!declaration) continue
+        const { specificity } = read
+        const beats = (other: { declaration: Declaration; specificity: number; order: number }) =>
+            declaration.important !== other.declaration.important ? declaration.important : specificity !== other.specificity ? specificity > other.specificity : rule.order > other.order
+        if (!best || beats(best)) best = { declaration, specificity, order: rule.order }
+    }
+    if (best) {
+        const winner = best
+        const inline = parseDeclarations(node.attributes.get("style") ?? "").filter(background)
+        const pinned = node.classes.some((name) => {
+            const found = utility(name, page.width, variable, (attribute) => node.attributes.get(attribute))
+            return found.applies && found.important && found.colors.some((entry) => entry.property === "background-color")
+        })
+        const offRules = page.sheet.rules.filter((rule) => matchesSelector(node, rule.selector) && rule.declarations.some(background))
+        const shows = !pinned
+            && inline.every((declaration) => winner.declaration.important && !declaration.important)
+            && offRules.every((rule) => {
+                const declaration = rule.declarations.findLast(background)!
+                return winner.declaration.important !== declaration.important ? winner.declaration.important
+                    : winner.specificity !== rule.specificity ? winner.specificity > rule.specificity : winner.order > rule.order
+            })
+        const value = shows ? resolveVariables(winner.declaration.value, style.variables) : ""
+        const color = parseColor(value) ?? colorsIn(value)[0]?.color
+        if (color) return toHex(over(color, below))
+    }
     return contract.colors.primary.toUpperCase()
 }
 
 type OffTrack = { node: HtmlElement; track: string; surface: string; on: string }
-type TrackFix = { swap: string; value: string; hex: string; card: number; on: number; outline: boolean }
+// The card a track sits on and the color it turns on to
+type TrackPair = { surface: string; on: string }
+// A contract color for an off track, its outline or its knob: as a class's arbitrary value, as CSS, and its color
+type TrackColor = { arbitrary: string; value: string; hex: string }
+type TrackFix =
+    | { kind: "fill"; color: TrackColor }
+    // The card's own color with a 1px gray outline that shows on the card
+    | { kind: "outline"; stroke: TrackColor }
+    // Nothing will do: the card's own color would show by itself on a colored band (shown) and look like a
+    // color there, look like on, or stand past on, heavier than it; outlined where it doesn't show, it would
+    // look like on or like a color; or no gray outline shows on the card
+    | { kind: "lost"; band: (TrackPair & { reason: "color" | "alike" | "heavier"; shown: boolean }) | null }
 
-// What to draw off tracks in: the first neutral contract color that shows on every one of their cards
-// (1.4:1) and stands 2:1 from the color each turns on to, on the card's side of the on color (lighter than
-// on, on a light card), or past it, darker, when the on color is itself pale on the card (under 2:1); then
-// the muted text color mixed toward the card, as little of it as does; then whichever side does. When
-// nothing does, a card-colored track with a 1px outline in the muted text color.
-const trackFix = (tracks: OffTrack[], contract: DesignContract): TrackFix => {
-    const pairs = [...new Map(tracks.map(({ surface, on }) => [`${surface}|${on}`, { surface, on }])).values()]
-    const onCard = (hex: string) => Math.min(...pairs.map(({ surface }) => contrastRatio(hex, surface)))
-    const fromOn = (hex: string) => Math.min(...pairs.map(({ on }) => contrastRatio(hex, on)))
-    const sideOf = (hex: string) => {
-        const sides = new Set(pairs.map(({ surface, on }) => (Math.sign(luminance(hex) - luminance(on)) === Math.sign(luminance(surface) - luminance(on)) ? "toward" : "past")))
-        return sides.size === 1 ? [...sides][0] : null
-    }
-    const pale = pairs.some(({ surface, on }) => contrastRatio(on, surface) < MIN_ON_OFF_CONTRAST)
+// Each card and on color the tracks have, once
+const pairsOf = (tracks: TrackPair[]) => [...new Map(tracks.map(({ surface, on }) => [`${surface}|${on}`, { surface, on }])).values()]
+// An on color that's pale on its card (under 2:1, #5EEAD4 on white), which an off track may go past
+const paleOn = ({ surface, on }: TrackPair) => contrastRatio(on, surface) < MIN_ON_OFF_CONTRAST
+// On the card's side of the pair's on color (lighter than on, on a light card), not past it
+const cardSide = (hex: string, { surface, on }: TrackPair) => Math.sign(luminance(hex) - luminance(on)) === Math.sign(luminance(surface) - luminance(on))
+
+// The contract colors an off track, its outline or its knob may take: the card's, the roles', and the
+// muted text color mixed toward the card. Usable when a gray that isn't the primary or the accent, which
+// are what on looks like.
+const trackColors = (contract: DesignContract) => {
     const avoid = new Set([contract.colors.primary, contract.colors.accent].map((hex) => hex.toUpperCase()))
     const [card, muted] = [contract.colors.card.toUpperCase(), contract.colors.mutedForeground.toUpperCase()]
-    const candidates = [
-        ...TRACK_ROLES.map((role) => ({ swap: `bg-[var(--c-${kebab(role)})]`, value: `var(--c-${kebab(role)})`, hex: contract.colors[role].toUpperCase() })),
-        ...TRACK_TINTS.map((share) => ({
-            swap: `bg-[color-mix(in_srgb,var(--c-muted-foreground)_${share}%,var(--c-card))]`,
-            value: `color-mix(in srgb, var(--c-muted-foreground) ${share}%, var(--c-card))`,
-            hex: toHex(parseColor(`color-mix(in srgb, ${muted} ${share}%, ${card})`)!),
-        })),
-    ].filter(({ hex }) => !chromatic(hex) && !avoid.has(hex) && onCard(hex) >= MIN_TRACK_CONTRAST && fromOn(hex) >= MIN_ON_OFF_CONTRAST)
-    // On one side of the on color for every track, the side wanted first; then one that's lighter than on
-    // over one card and darker over another (a light card and a dark band) but does on both
-    const found = (pale ? ["past", "toward"] : ["toward", "past"]).map((side) => candidates.find(({ hex }) => sideOf(hex) === side)).find(Boolean) ?? candidates[0]
-    if (found) return { ...found, card: onCard(found.hex), on: fromOn(found.hex), outline: false }
-    return { swap: "bg-[var(--c-card)]", value: "var(--c-card)", hex: card, card: onCard(muted), on: fromOn(card), outline: true }
+    const role = (name: ColorRole): TrackColor => ({ arbitrary: `var(--c-${kebab(name)})`, value: `var(--c-${kebab(name)})`, hex: contract.colors[name].toUpperCase() })
+    const tints = TRACK_TINTS.map((share): TrackColor => ({
+        arbitrary: `color-mix(in_srgb,var(--c-muted-foreground)_${share}%,var(--c-card))`,
+        value: `color-mix(in srgb, var(--c-muted-foreground) ${share}%, var(--c-card))`,
+        hex: toHex(parseColor(`color-mix(in srgb, ${muted} ${share}%, ${card})`)!),
+    }))
+    return { card, role, tints, usable: (hex: string) => neutral(hex) && !avoid.has(hex) }
 }
+
+// What to draw off tracks in, so each shows on its card (1.4:1) and stands 2:1 from the color it turns on
+// to, never past an on color that's a mid-tone, heavier than it. A solid gray fill first: the first
+// contract color (--c-border, --c-input, --c-muted-foreground), then the muted text color mixed toward the
+// card, as little of it as does, on the card's side of every on color (lighter than on, on a light card).
+// Only past an on color that's itself pale on its card (under 2:1, #5EEAD4 on white) may it go the other
+// way, darker. When the card and on are too close for a fill between them (under about 2.8:1, 1.4 × 2: run
+// 5's beige card and its terracotta on, 2.21:1), the track takes the card's own color with a 1px gray
+// outline, the faintest that shows on the card. When even that won't do, nothing in the contract does.
+const trackFix = (tracks: TrackPair[], contract: DesignContract): TrackFix => {
+    const pairs = pairsOf(tracks)
+    const { card, role, tints, usable } = trackColors(contract)
+    const onCard = (hex: string, among = pairs) => Math.min(...among.map(({ surface }) => contrastRatio(hex, surface)))
+    const fromOn = (hex: string) => Math.min(...pairs.map(({ on }) => contrastRatio(hex, on)))
+    const fills = [...TRACK_ROLES.map(role), ...tints].filter(({ hex }) => usable(hex) && onCard(hex) >= MIN_TRACK_CONTRAST && fromOn(hex) >= MIN_ON_OFF_CONTRAST)
+    // Past a pale on color first; on the card's side of any other, always
+    const fill = fills.find(({ hex }) => pairs.every((pair) => cardSide(hex, pair) !== paleOn(pair)))
+        ?? fills.find(({ hex }) => pairs.every((pair) => paleOn(pair) || cardSide(hex, pair)))
+    if (fill) return { kind: "fill", color: fill }
+    // The card's own color, outlined. Where that color shows by itself (a track on a colored band), it has
+    // to look off there as a fill would, on the card's side of on, and needs no outline; where it doesn't,
+    // the outline has to show, on the card's side of an on color that isn't pale
+    const shown = pairs.filter(({ surface }) => contrastRatio(card, surface) >= MIN_TRACK_CONTRAST)
+    const reasonOn = (pair: TrackPair): "color" | "alike" | "heavier" | null => (!usable(card) ? "color" : contrastRatio(card, pair.on) < MIN_ON_OFF_CONTRAST ? "alike" : !paleOn(pair) && !cardSide(card, pair) ? "heavier" : null)
+    const band = shown.map((pair) => ({ ...pair, reason: reasonOn(pair) })).find((pair) => pair.reason !== null)
+    if (band) return { kind: "lost", band: { ...band, reason: band.reason!, shown: true } }
+    const hidden = pairs.filter(({ surface }) => contrastRatio(card, surface) < MIN_TRACK_CONTRAST)
+    if (hidden.length === 0) return { kind: "fill", color: role("card") }
+    // Where it takes the outline, the card's own color has to stand 2:1 from on too (an on color pale on its
+    // card, or a track on the page's background, which the card's color is close to and on isn't), and be a
+    // gray where it isn't the very color the track sits on
+    const close = hidden.map((pair) => ({ ...pair, reason: contrastRatio(card, pair.on) < MIN_ON_OFF_CONTRAST ? "alike" as const : card !== pair.surface && !usable(card) ? "color" as const : null }))
+        .find((pair) => pair.reason !== null)
+    if (close) return { kind: "lost", band: { ...close, reason: close.reason!, shown: false } }
+    // The faintest that shows, a role before a tint as faint
+    const [stroke] = [role("border"), role("input"), ...tints, role("mutedForeground")]
+        .filter(({ hex }) => usable(hex) && onCard(hex, hidden) >= MIN_TRACK_CONTRAST && hidden.every((pair) => paleOn(pair) || cardSide(hex, pair)))
+        .sort((a, b) => onCard(a.hex, hidden) - onCard(b.hex, hidden))
+    return stroke ? { kind: "outline", stroke } : { kind: "lost", band: null }
+}
+
+// The variant a track's on fill is written under (peer-checked, aria-checked, …), or null
+// The variant a track turns on with: its on class's, or, when the page's own CSS turns it on, its markup's
+// (aria-checked: on a role="switch" with aria-checked, data-[state=checked]: on one with data-state,
+// checked: on a checkbox drawn as the track, peer-checked: on a box beside its checkbox)
+const onVariantOf = (node: HtmlElement) => node.classes.map((name) => splitOutside(name, ":")).find((parts) => parts.length === 2 && ON_VARIANT.test(parts[0]))?.[0]
+    ?? (node.attributes.get("role") === "switch"
+        ? node.attributes.has("aria-checked") ? "aria-checked" : node.attributes.has("data-state") ? "data-[state=checked]" : null
+        : node.tag === "input" ? "checked" : peerOf(node) ? "peer-checked" : null)
+// The class a track's on fill is (peer-checked:!bg-[var(--c-accent)]), or null
+const onClassOf = (node: HtmlElement) => node.classes.find((name) => {
+    const parts = splitOutside(name, ":")
+    return parts.length === 2 && ON_VARIANT.test(parts[0]) && /^!?(?:bg-|c-)/.test(parts[1])
+}) ?? null
 
 // An off switch track has to show where the switch is and look off. Three ways it doesn't, read from
 // the contract's colors as declared: the same tone as its card (c-muted-bg on a near-white card), unless
@@ -1070,92 +1250,165 @@ const trackIssues = (page: Page, contract: DesignContract): Issue[] => {
         const [track, surface] = [toHex(style.surface), toHex(below)]
         const off = { node, track, surface, on: onColorOf(node, page, contract, below) }
         const ratio = contrastRatio(track, surface)
-        // A fill the card hides: a border that shows draws the switch (and an outlined track doesn't
-        // look like a filled one), or nothing does
-        if (ratio < MIN_TRACK_CONTRAST) {
-            if (!bordered(node, style, below)) found.faint.push({ ...off, ratio })
-        } else if (chromatic(track) || track === primary || track === accent) found["looks-on"].push({ ...off, ratio })
+        // A fill the card hides: a border that shows draws the switch, or nothing does. Drawn, it still has
+        // to look off, a gray 2:1 from on, unless it's the very color of its card (an outlined track's),
+        // which looks empty rather than on.
+        if (ratio < MIN_TRACK_CONTRAST && !bordered(node, page, below, contract)) found.faint.push({ ...off, ratio })
+        else if (track !== surface && (!neutral(track) || track === primary || track === accent)) found["looks-on"].push({ ...off, ratio })
         else if (contrastRatio(track, off.on) < MIN_ON_OFF_CONTRAST) found.alike.push({ ...off, ratio: contrastRatio(track, off.on) })
     }
     const all = [...found.faint, ...found["looks-on"], ...found.alike]
     if (all.length === 0) return []
-    // One fix for every one of them, so the switches on a page agree; when nothing does for all of them (a
-    // switch on a card, another on a colored band), each problem's tracks get their own before an outline
+    const colors = trackColors(contract)
+    // One fill for every one of them, so the switches on a page agree, when one does for all
     const pooled = trackFix(all, contract)
-    const fixFor = (tracks: OffTrack[]) => (pooled.outline ? trackFix(tracks, contract) : pooled)
-    const muted = contract.colors.mutedForeground.toUpperCase()
+    // The tracks that share a fix: all of a problem's, when one does for them. Otherwise each card and on
+    // color's own (a switch on a dark band, or one turning on to a pale accent, beside a card's), so none
+    // takes a fix past its on color, or an outline it has no need of, for another's sake; those whose own
+    // fix is the same together.
+    const partsOf = <T extends OffTrack>(tracks: T[]): { tracks: T[]; fix: TrackFix }[] => {
+        const whole = pooled.kind === "fill" ? pooled : trackFix(tracks, contract)
+        const byPair = new Map<string, T[]>()
+        for (const track of tracks) byPair.set(`${track.surface}|${track.on}`, [...(byPair.get(`${track.surface}|${track.on}`) ?? []), track])
+        if (whole.kind === "fill" || byPair.size === 1) return [{ tracks, fix: whole }]
+        const own = [...byPair.values()].map((group) => ({ tracks: group, fix: trackFix(group, contract) }))
+        if (whole.kind === "outline" && own.every(({ fix }) => fix.kind === "outline")) return [{ tracks, fix: whole }]
+        const parts = new Map<string, { tracks: T[]; fix: TrackFix }>()
+        for (const part of own) {
+            const same = part.fix.kind === "fill" ? part.fix.color.hex : part.fix.kind === "outline" ? `outline ${part.fix.stroke.hex}` : "lost"
+            const kept = parts.get(same)
+            if (kept) kept.tracks.push(...part.tracks)
+            else parts.set(same, { tracks: [...part.tracks], fix: part.fix })
+        }
+        return [...parts.values()]
+    }
     const declared = declaredVariables(page)
-    const where = (tracks: OffTrack[]) => `${tracks.length} switch track${tracks.length === 1 ? "" : "s"} (in ${[...new Set(tracks.map(({ node }) => nearestLandmark(node) ?? describeElement(node)))].slice(0, 3).join(", ")})`
+    // An !border-solid beside a border the fix adds, when a border-none or border-hidden on a track would
+    // hide it: those set the --tw-border-style that even an !border draws with
+    const solidFor = (tracks: OffTrack[]) => (tracks.some(({ node }) => hides(twBorderStyle(node, page))) ? " !border-solid" : "")
+    // Where the tracks are; and, when a problem's tracks take fixes of their own, the classes they turn on
+    // with, which tell apart switches in one place
+    const where = (tracks: OffTrack[], apart: boolean) => {
+        const at = [...new Set(tracks.map(({ node }) => nearestLandmark(node) ?? describeElement(node)))].slice(0, 3).join(", ")
+        const ons = apart ? [...new Set(tracks.map(({ node }) => onClassOf(node)).filter((name) => name !== null))] : []
+        return `${tracks.length} switch track${tracks.length === 1 ? "" : "s"} (in ${at}${ons.length > 0 ? `, turning on with ${listed(ons)}` : ""})`
+    }
     // The fix written for the tracks: the class in place of their fills, every track's, every one, since
     // one left beside it can win over it (a .c-* class is unlayered, and Tailwind puts bg-white after
-    // bg-[…]). A fill from the page's own CSS or an inline style is changed where it's set. Sent to the
-    // repair when it's a class swap that shows: not when even an outline would be lost on the card.
-    const draw = (tracks: OffTrack[]) => {
+    // bg-[…]). A fill from the page's own CSS or an inline style is changed where it's set. An outlined
+    // track's knob takes a gray when off, since a white or card-colored knob is lost on a track the card's
+    // own color. Its figures are for these tracks' own cards and on colors. Sent to the repair when it's a
+    // class swap: not when nothing in the contract does.
+    const draw = ({ tracks, fix }: { tracks: OffTrack[]; fix: TrackFix }) => {
         const [first] = tracks
-        const fix = fixFor(tracks)
+        const pairs = pairsOf(tracks)
+        const ons = [...new Set(pairs.map(({ on }) => on))]
+        const onColor = ons.length === 1 ? `the on color ${ons[0]}` : `the on colors ${listed(ons)}`
+        const onCard = (hex: string, among = pairs) => Math.min(...among.map(({ surface }) => contrastRatio(hex, surface)))
+        const fromOn = (hex: string) => Math.min(...pairs.map(({ on }) => contrastRatio(hex, on)))
         const each = tracks.map(({ node }) => fillsOf(node, page))
-        const fills = each.some((found) => found === null) ? null : [...new Set(each.flatMap((found) => found ?? []))]
-        if (fix.outline && fix.card < MIN_TRACK_CONTRAST) {
-            return { text: `Nothing in the contract draws an off track there that shows on the card and stands ${MIN_ON_OFF_CONTRAST}:1 from ${first.on}, not even a 1px outline in the muted text color (${muted}, ${fix.card.toFixed(2)}:1 on the card): set the switch on a card of its own, or turn it on to a color further from its card`, repairable: false }
+        const fills = each.some((list) => list === null) ? null : [...new Set(each.flatMap((list) => list ?? []))]
+        if (fix.kind === "lost") {
+            const shown = fix.band && `the card's own color (${colors.card}) with an outline would show by itself on ${fix.band.surface}`
+            const why = !fix.band ? `nor does a 1px gray outline show on the card at ${MIN_TRACK_CONTRAST}:1`
+                : !fix.band.shown ? fix.band.reason === "alike"
+                    ? `the card's own color (${colors.card}), outlined, would be ${contrastRatio(colors.card, fix.band.on).toFixed(2)}:1 from ${fix.band.on}, so off and on would look alike`
+                    : `the card's own color (${colors.card}), outlined, would look like a color on ${fix.band.surface}, not a gray`
+                : fix.band.reason === "alike" ? `${shown}, ${contrastRatio(colors.card, fix.band.on).toFixed(2)}:1 from ${fix.band.on}, so off and on would look alike there`
+                    : fix.band.reason === "heavier" ? `${shown}, past ${fix.band.on} and heavier than it there`
+                        : `${shown} and look like a color there, not a gray`
+            return { text: `Nothing in the contract draws an off track there that shows on its card at ${MIN_TRACK_CONTRAST}:1 and stands ${MIN_ON_OFF_CONTRAST}:1 from ${(fix.band ?? first).on} on the card's side of it, and ${why}: set the switch on a card of its own, or turn it on to a color further from its card`, repairable: false, outlined: false }
         }
         const replaced = !fills?.length ? ""
             : fills.length > 1 ? ` in place of its ${listed(fills)}, all of them, since one left beside it can win over it`
                 : ` in place of its ${fills[0]}${fills[0].startsWith("c-") ? ", which would win over it" : ""}`
-        const outline = "border !border-[var(--c-muted-foreground)]"
-        const uses = fix.outline ? `${fix.swap} ${outline}` : fix.swap
-        const note = declarationNote(uses, declared, contract)
-        const color = fix.outline
-            ? `(${fix.hex}, the card's own color, so the outline shows where the switch is: nothing in the contract fills a track that shows on the card and stands ${MIN_ON_OFF_CONTRAST}:1 from ${first.on})`
-            : `(${fix.hex}, ${fix.card.toFixed(2)}:1 on the card, ${fix.on.toFixed(2)}:1 from the on color ${first.on})`
+        if (fix.kind === "fill") {
+            const swap = `bg-[${fix.color.arbitrary}]`
+            const color = `(${fix.color.hex}, ${onCard(fix.color.hex).toFixed(2)}:1 on the card, ${fromOn(fix.color.hex).toFixed(2)}:1 from ${onColor})`
+            const note = declarationNote(swap, declared, contract)
+            const text = fills === null
+                ? `Draw the off track in ${fix.color.value} ${color}: its fill comes from the page's own CSS or an inline style, so change it there, since a class beside it would lose${note}`
+                : `Draw the off track in ${swap} ${color}${replaced}${note}`
+            return { text, repairable: fills !== null, outlined: false }
+        }
+        // Why an outline: too little room between the card and on for a fill, or no gray that fits there
+        const rooms = pairs.map(({ surface, on }) => contrastRatio(surface, on))
+        const why = rooms.every((room) => room >= MIN_ON_OFF_CONTRAST && room < MIN_TRACK_CONTRAST * MIN_ON_OFF_CONTRAST)
+            ? `${pairs.length === 1 ? `the card and the on color ${first.on} are ${rooms[0].toFixed(2)}:1 apart` : `each card and its on color (${listed(ons)}) are under ${(MIN_TRACK_CONTRAST * MIN_ON_OFF_CONTRAST).toFixed(1)}:1 apart`}, too close for a fill between them that shows on the card at ${MIN_TRACK_CONTRAST}:1 and stands ${MIN_ON_OFF_CONTRAST}:1 from on`
+            : `no neutral fill in the contract shows on the card at ${MIN_TRACK_CONTRAST}:1 and stands ${MIN_ON_OFF_CONTRAST}:1 from ${onColor}${rooms.every((room) => room >= MIN_ON_OFF_CONTRAST) ? " on the card's side of it" : ""}`
+        const hidden = pairs.filter(({ surface }) => contrastRatio(colors.card, surface) < MIN_TRACK_CONTRAST)
+        const stroke = `!border${solidFor(tracks)} !border-[${fix.stroke.arbitrary}]`
+        // A gray knob that shows on the card-colored track: the muted text color, or as much of it toward
+        // the card as is a gray when it's itself a color (#606F9D, from a navy text color); the outline's
+        // own color at the least
+        const knob = [colors.role("mutedForeground"), ...[...colors.tints].reverse()].find(({ hex }) => colors.usable(hex) && contrastRatio(hex, colors.card) >= MIN_TRACK_CONTRAST) ?? fix.stroke
+        const knobClass = `bg-[${knob.arbitrary}]`
+        // Each track's own on variant: one named for all only when they all turn on with it
+        const turns = tracks.map(({ node }) => onVariantOf(node))
+        const variants = [...new Set(turns.filter((variant) => variant !== null))]
+        const note = declarationNote(`bg-[var(--c-card)] ${stroke} ${knobClass}`, declared, contract)
+        const color = `(${colors.card}, the card's own color, outlined: ${why})`
+        const shows = `(${fix.stroke.hex}, ${onCard(fix.stroke.hex, hidden).toFixed(2)}:1 on the card)`
+        // Only when off: on the on color, the knob keeps the fill it had
+        const thumb = fills === null
+            ? `. Give its knob a neutral fill when off too, ${knob.value} (${knob.hex}), set where its white or card-colored fill is set, and keep that fill when on, so the handle shows on the card-colored track`
+            : `. Give its knob a neutral fill when off, ${knobClass} (${knob.hex}), in place of its white or card-colored fill, and keep that fill when on${variants.length === 1 && !turns.includes(null) ? ` (for a white knob drawn with after:, after:${knobClass} ${variants[0]}:after:!bg-white in place of after:bg-white)`
+                : variants.length > 0 ? ` (for a white knob drawn with after:, in place of after:bg-white, ${variants.map((variant) => `after:${knobClass} ${variant}:after:!bg-white on a track that turns on with ${variant}:`).join(", ")})` : ""}, so the handle shows on the card-colored track`
         const text = fills === null
-            ? `Draw the off track in ${fix.value} ${color}${fix.outline ? ", with a 1px solid var(--c-muted-foreground) border" : ""}: its fill comes from the page's own CSS or an inline style, so change it there, since a class beside it would lose${note}`
-            : `Draw the off track in ${fix.swap} ${color}${replaced}${fix.outline ? `, with a 1px outline: ${outline} (${muted}, ${fix.card.toFixed(2)}:1 on the card)` : ""}${note}`
-        return { text, repairable: fills !== null }
+            ? `Draw the off track in var(--c-card) ${color}, with a 1px solid ${fix.stroke.value} border ${shows}: its fill comes from the page's own CSS or an inline style, so change it there, since a class beside it would lose${note}${thumb}`
+            : `Draw the off track in bg-[var(--c-card)] ${color}${replaced}, with a 1px outline: ${stroke} ${shows}${note}${thumb}`
+        return { text, repairable: fills !== null, outlined: true }
     }
     const issues: Issue[] = []
-    if (found.faint.length > 0) {
-        const [first] = found.faint
-        const { text, repairable } = draw(found.faint)
-        // A 1px border does as well, when the contract's border color shows on their cards
-        const border = contract.colors.border.toUpperCase()
-        const onCards = Math.min(...found.faint.map(({ surface }) => contrastRatio(border, surface)))
-        const offer = onCards >= MIN_TRACK_CONTRAST ? ` Or keep its fill and give it a 1px border: border border-[var(--c-border)] (${border}, ${onCards.toFixed(2)}:1)${declarationNote("border-[var(--c-border)]", declared, contract)}.` : ""
-        issues.push({
-            kind: "switch-track",
-            severity: "warning",
-            ...(repairable || offer ? { repairable: true } : {}),
-            key: `switch-track|faint|${first.track}|${first.surface}`,
-            count: found.faint.length,
-            regions: regionsOf(found.faint.map(({ node }) => node)),
-            message: `${where(found.faint)} ${first.ratio.toFixed(2)}:1 against the card when off (${first.track} on ${first.surface}), under ${MIN_TRACK_CONTRAST}:1, so the switch barely shows. ${text}.${offer}`,
+    for (const problem of ["faint", "looks-on", "alike"] as const) {
+        if (found[problem].length === 0) continue
+        // A part's tracks a class fills apart from those the page's own CSS or an inline style fills, since
+        // their fixes are written apart: a class swap, or a change where the CSS sets it
+        const parts = partsOf(found[problem]).flatMap((part) => {
+            const css = part.tracks.filter(({ node }) => fillsOf(node, page) === null)
+            return css.length === 0 || css.length === part.tracks.length ? [part] : [{ ...part, tracks: part.tracks.filter((track) => !css.includes(track)) }, { ...part, tracks: css }]
         })
-    }
-    if (found["looks-on"].length > 0) {
-        const [first] = found["looks-on"]
-        const { text, repairable } = draw(found["looks-on"])
-        const what = first.track === primary ? "the primary color" : first.track === accent ? "the accent color" : "a color, not a gray"
-        issues.push({
-            kind: "switch-track",
-            severity: "warning",
-            ...(repairable ? { repairable: true } : {}),
-            key: `switch-track|looks-on|${first.track}`,
-            count: found["looks-on"].length,
-            regions: regionsOf(found["looks-on"].map(({ node }) => node)),
-            message: `${where(found["looks-on"])} ${first.track} when off, ${what}, so the off switch looks on. ${text}.`,
-        })
-    }
-    if (found.alike.length > 0) {
-        const [first] = found.alike
-        const { text, repairable } = draw(found.alike)
-        issues.push({
-            kind: "switch-track",
-            severity: "warning",
-            ...(repairable ? { repairable: true } : {}),
-            key: `switch-track|alike|${first.track}|${first.on}`,
-            count: found.alike.length,
-            regions: regionsOf(found.alike.map(({ node }) => node)),
-            message: `${where(found.alike)} ${first.track} when off and ${first.on} when on, ${first.ratio.toFixed(2)}:1 apart, under ${MIN_ON_OFF_CONTRAST}:1, so off and on look alike. ${text}.`,
-        })
+        for (const part of parts) {
+            const [first] = part.tracks
+            const { text, repairable, outlined } = draw(part)
+            // A part of a problem whose tracks need different fixes: its card and on color tell it apart
+            const apart = parts.length > 1 ? `|${first.surface}|${first.on}${fillsOf(first.node, page) === null && parts.some((other) => other !== part && other.tracks[0].surface === first.surface && other.tracks[0].on === first.on) ? "|css" : ""}` : ""
+            const issue = { kind: "switch-track" as const, severity: "warning" as const, count: part.tracks.length, regions: regionsOf(part.tracks.map(({ node }) => node)) }
+            if (problem === "faint") {
+                // A 1px border does as well, when the contract's border color is a gray that shows on their
+                // cards, on the card's side of on as an outline would be, and the fill it keeps looks off: a gray
+                // 2:1 from on. With the !, since a border color or a border-0 already on the track, or the
+                // page's own border: 0, would win over it, and with !border-solid past a border-none.
+                const border = colors.role("border")
+                const partPairs = pairsOf(part.tracks)
+                const onCards = Math.min(...partPairs.map(({ surface }) => contrastRatio(border.hex, surface)))
+                const kept = part.tracks.every(({ track, on }) => neutral(track) && track !== primary && track !== accent && contrastRatio(track, on) >= MIN_ON_OFF_CONTRAST)
+                const offer = kept && colors.usable(border.hex) && onCards >= MIN_TRACK_CONTRAST && partPairs.every((pair) => paleOn(pair) || cardSide(border.hex, pair))
+                    ? ` Or instead keep the track's fill and give the track a 1px border: !border${solidFor(part.tracks)} !border-[var(--c-border)] (${border.hex}, ${onCards.toFixed(2)}:1)${declarationNote("!border-[var(--c-border)]", declared, contract)}${outlined ? ", with its knob as it is" : ""}.`
+                    : ""
+                issues.push({
+                    ...issue,
+                    ...(repairable || offer ? { repairable: true } : {}),
+                    key: `switch-track|faint|${first.track}|${first.surface}${apart}`,
+                    message: `${where(part.tracks, parts.length > 1)} ${first.ratio.toFixed(2)}:1 against the card when off (${first.track} on ${first.surface}), under ${MIN_TRACK_CONTRAST}:1, so the switch barely shows. ${text}.${offer}`,
+                })
+            } else if (problem === "looks-on") {
+                const what = first.track === primary ? "the primary color" : first.track === accent ? "the accent color" : "a color, not a gray"
+                issues.push({
+                    ...issue,
+                    ...(repairable ? { repairable: true } : {}),
+                    key: `switch-track|looks-on|${first.track}${apart}`,
+                    message: `${where(part.tracks, parts.length > 1)} ${first.track} when off, ${what}, so the off switch looks on. ${text}.`,
+                })
+            } else {
+                issues.push({
+                    ...issue,
+                    ...(repairable ? { repairable: true } : {}),
+                    key: `switch-track|alike|${first.track}|${first.on}${apart}`,
+                    message: `${where(part.tracks, parts.length > 1)} ${first.track} when off and ${first.on} when on, ${first.ratio.toFixed(2)}:1 apart, under ${MIN_ON_OFF_CONTRAST}:1, so off and on look alike. ${text}.`,
+                })
+            }
+        }
     }
     return issues
 }

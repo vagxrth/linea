@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { describe, expect, it } from "vitest"
-import type { DesignContract } from "./design-contract"
+import { contrastRatio, type DesignContract } from "./design-contract"
 import { validationContextFor } from "./design-generation"
 import { EVAL_RUN_DIRECTORIES, evalRequestFor, evalSweep, runFolders, visibleFiles } from "./design-validator.fixtures"
 import { errorCount, needsRepair, repairIsBetter, validate, type Issue } from "./design-validator"
@@ -102,14 +102,16 @@ describe("the validator over every page the live evals kept", () => {
 
 // What the repair is asked to do for the warnings it's sent for, done by hand from their messages: each
 // swap a gray hairline's message names, and the off tracks' fill replaced with the fill their message
-// names (with its outline, when it names one). A contract variable the page then uses but never declared
-// gets its declaration.
+// names, or added to a track with none (with its outline, when it names one, and an after: knob's white
+// fill swapped for the off-only neutral it names). A contract variable the page then uses but never
+// declared gets its declaration.
 const applySuggestedFixes = (html: string, issues: Issue[], contract: DesignContract) => {
     let page = html
+    const isTrack = (classes: string[]) => classes.some((name) => /(^|:)(?:peer-checked|checked|aria-checked|aria-\[checked=true\]|data-\[state=checked\]):!?(bg-|c-)/.test(name))
     const swap = (from: string, to: string, onlyTracks: boolean) => {
         page = page.replace(/class="([^"]*)"/g, (whole, list: string) => {
             const classes = list.split(/\s+/)
-            if (!classes.includes(from) || (onlyTracks && !classes.some((name) => /(^|:)peer-checked:!?(bg-|c-)/.test(name)))) return whole
+            if (!classes.includes(from) || (onlyTracks && !isTrack(classes))) return whole
             return `class="${classes.flatMap((name) => (name === from ? to.split(" ") : [name])).filter(Boolean).join(" ")}"`
         })
     }
@@ -118,12 +120,26 @@ const applySuggestedFixes = (html: string, issues: Issue[], contract: DesignCont
         if (issue.kind === "color") for (const [, to, from] of issue.message.matchAll(/(?<=[(\s])([^\s(]\S*) in place of (\S+?)[,)]/g)) swap(from, to, false)
         if (issue.kind === "switch-track") {
             // Its fills, one or several ("in place of its bg-white and c-secondary-bg, all of them"): the new
-            // color takes the first's place, and the others go
-            const [, fill, list] = /Draw the off track in (\S+) \([^)]*\) in place of its (.+?)(?:, which|, all of them|, with a 1px outline|, declared|, and add|\.)/.exec(issue.message)!
+            // color takes the first's place, and the others go. A track with no fill of its own takes it beside
+            // its classes; one the page's own CSS fills isn't a class swap. A message with no fix of its own
+            // but the 1px border it offers takes that border.
+            const main = /Draw the off track in (\S+) \([^)]*\)(?: in place of its (.+?)(?=, which|, all of them|, with a 1px outline|, declared|, and add|\.))?/.exec(issue.message)
+            if (!main) {
+                const offer = /give the track a 1px border: (.+?) \(/.exec(issue.message)?.[1]
+                if (offer) page = page.replace(/class="([^"]*)"/g, (whole, classes: string) => (isTrack(classes.split(/\s+/)) ? `class="${classes} ${offer}"` : whole))
+                continue
+            }
+            const [, fill, list] = main
+            if (!fill.startsWith("bg-")) continue
             const outline = /, with a 1px outline: (.+?) \(/.exec(issue.message)?.[1]
-            const [first, ...rest] = list.split(/, | and /)
-            swap(first, outline ? `${fill} ${outline}` : fill, true)
-            for (const fill of rest) swap(fill, "", true)
+            const drawn = outline ? `${fill} ${outline}` : fill
+            if (list) {
+                const [first, ...rest] = list.split(/, | and /)
+                swap(first, drawn, true)
+                for (const fill of rest) swap(fill, "", true)
+            } else page = page.replace(/class="([^"]*)"/g, (whole, classes: string) => (isTrack(classes.split(/\s+/)) && !classes.split(/\s+/).some((name) => /^!?(?:bg-|c-[a-z-]+-bg$)/.test(name)) ? `class="${classes} ${drawn}"` : whole))
+            const knob = /for a white knob drawn with after:, (.+?) in place of after:bg-white\)/.exec(issue.message)?.[1]
+            if (knob) swap("after:bg-white", knob, true)
         }
     }
     const camel = (name: string) => name.replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase()) as keyof DesignContract["colors"]
@@ -150,13 +166,22 @@ describe("the warnings the repair is sent for, on the settings pages of runs 5, 
         const before = validate(html, request.contract, context)
         expect(errorCount(before)).toBe(0)
         expect(needsRepair(before)).toBe(true)
-        // Each page's tracks are faint, and the color named for them clears 1.4:1 on its card and stands
-        // 2:1 from the color the track turns on to
+        // Each page's tracks are faint. The fill named for them clears 1.4:1 on its card and stands 2:1 from
+        // the color the track turns on to; or, where the card and on are too close for one (the beige
+        // workflow pages, 2.21:1), the card's own color, 2:1 from on, takes a 1px outline that clears 1.4:1
         const [track] = before.filter((issue) => issue.kind === "switch-track")
         expect(track.repairable).toBe(true)
-        const [, onCard, fromOn] = /Draw the off track in \S+ \(#[0-9A-F]{6}, ([\d.]+):1 on the card, ([\d.]+):1 from the on color/.exec(track.message)!
-        expect(Number(onCard)).toBeGreaterThanOrEqual(1.4)
-        expect(Number(fromOn)).toBeGreaterThanOrEqual(2)
+        const fill = /Draw the off track in \S+ \(#[0-9A-F]{6}, ([\d.]+):1 on the card, ([\d.]+):1 from the on color/.exec(track.message)
+        const outline = /Draw the off track in bg-\[var\(--c-card\)\] \((#[0-9A-F]{6}), the card's own color, outlined: .*?, with a 1px outline: \S+ \S+ \(#[0-9A-F]{6}, ([\d.]+):1 on the card\)/.exec(track.message)
+        expect(Boolean(fill)).toBe(!page.includes("workflow-settings"))
+        expect(Boolean(outline)).toBe(page.includes("workflow-settings"))
+        if (fill) {
+            expect(Number(fill[1])).toBeGreaterThanOrEqual(1.4)
+            expect(Number(fill[2])).toBeGreaterThanOrEqual(2)
+        } else {
+            expect(Number(outline![2])).toBeGreaterThanOrEqual(1.4)
+            expect(contrastRatio(outline![1], request.contract.colors.primary)).toBeGreaterThanOrEqual(2)
+        }
 
         const fixed = applySuggestedFixes(html, before, request.contract)
         const after = validate(fixed, request.contract, context)
@@ -175,6 +200,19 @@ describe("the warnings the repair is sent for, on the settings pages of runs 5, 
         expect(fixed).toContain('class="relative after:absolute after:border after:border-[var(--c-border)]"')
         expect(fixed).toContain('class="border-b border-[var(--c-border)] md:border-b-0 md:border-r md:border-[var(--c-border)]"')
         expect([...fixed.matchAll(/class="([^"]*)"/g)].flatMap(([, list]) => list.split(" ")).filter((name) => name.startsWith("("))).toEqual([])
+    })
+
+    it("adds an outline to a role=\"switch\" track with no fill of its own, and the knob only when off", () => {
+        // Run 5's beige contract: a track with no fill shows the card itself, and gets the outline
+        const contract = evalRequestFor("eval-2026-12-04/workflow-settings.html").contract
+        const page = '<div data-generated-ui><style>.c-card-bg { background-color: #E3D6C9; } [data-generated-ui] { --c-primary: #C58066; --c-card: #E3D6C9; --c-muted-foreground: #615C5E }</style><section class="c-card-bg p-4"><button type="button" role="switch" aria-checked="false" class="relative h-6 w-11 rounded-full aria-checked:!bg-[var(--c-primary)] after:absolute after:h-5 after:w-5 after:rounded-full after:bg-white"><span class="sr-only">Email me</span></button></section></div>'
+        const before = validate(page, contract, { mode: "initial" })
+        const [issue] = before.filter((found) => found.kind === "switch-track")
+        expect(issue.repairable).toBe(true)
+        expect(issue.message).not.toMatch(/\) in place of its/)
+        const fixed = applySuggestedFixes(page, before, contract)
+        expect(fixed).toContain("aria-checked:!bg-[var(--c-primary)] after:absolute after:h-5 after:w-5 after:rounded-full after:bg-[var(--c-muted-foreground)] aria-checked:after:!bg-white bg-[var(--c-card)] !border !border-[color-mix(in_srgb,var(--c-muted-foreground)_30%,var(--c-card))]")
+        expect(validate(fixed, contract, { mode: "initial" }).filter((found) => found.kind === "switch-track")).toEqual([])
     })
 
     it("knows a gray hairline when it sees one, the way the swaps above are checked", () => {

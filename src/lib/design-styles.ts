@@ -519,7 +519,7 @@ export type ComputedStyle = {
 }
 
 // Replaces var(--x, fallback) with the variable's value, as deep as variables nest
-const resolveVariables = (value: string, variables: Map<string, string>, depth = 0): string => {
+export const resolveVariables = (value: string, variables: Map<string, string>, depth = 0): string => {
     if (depth > 8 || !value.includes("var(")) return value
     let output = ""
     let index = 0
@@ -570,6 +570,12 @@ const fontWeightOf = (value: string, parent: number): number | null => {
 }
 
 const IMAGE_VALUE = /gradient\(|url\(|image\(|element\(/i
+
+// What a border shorthand's parts are: a line style, a width (a length or a keyword, as wide as it draws),
+// and otherwise its color
+const BORDER_STYLE = /^(?:none|hidden|dotted|dashed|solid|double|groove|ridge|inset|outset)$/i
+const BORDER_WIDTH = /^(?:thin|medium|thick|\d*\.?\d+[a-z]*)$/i
+const WIDTH_KEYWORD: Record<string, string> = { thin: "1px", medium: "3px", thick: "5px" }
 
 // The background an element paints: a color, "image" for a gradient or picture, or null for none
 const backgroundOf = (values: Map<string, string>): Rgba | "image" | null => {
@@ -666,6 +672,20 @@ const styleOf = (node: HtmlElement, parent: ComputedStyle, sheet: StyleSheet, wi
     for (const declaration of ordered) {
         if (declaration.property.startsWith("--") && declaration.property !== "--linea-sr-only") continue
         const value = resolveVariables(declaration.value, variables)
+        // A border shorthand sets its width, style and color, so whichever declaration comes later wins.
+        // Its width is 0 with no style, or none, as the browser draws it.
+        if (declaration.property === "border" || declaration.property === "border-top") {
+            const parts = splitOutside(value.trim().replace(/\s+/g, " "), " ").filter(Boolean)
+            const line = parts.find((part) => BORDER_STYLE.test(part))
+            const width = parts.find((part) => BORDER_WIDTH.test(part))
+            const color = parts.find((part) => part !== line && part !== width)
+            const drawn = Boolean(line) && !/^(?:none|hidden)$/i.test(line!)
+            values.set(declaration.property, value)
+            values.set(`${declaration.property}-style`, line ?? "none")
+            values.set(`${declaration.property}-width`, drawn ? (WIDTH_KEYWORD[width?.toLowerCase() ?? "medium"] ?? width!) : "0")
+            values.set(`${declaration.property}-color`, color ?? "currentcolor")
+            continue
+        }
         // The shorthand sets both, so whichever declaration comes later in the cascade wins
         if (declaration.property === "background") {
             const isImage = IMAGE_VALUE.test(value)
@@ -696,6 +716,19 @@ const styleOf = (node: HtmlElement, parent: ComputedStyle, sheet: StyleSheet, wi
         fontWeight: values.has("font-weight") ? fontWeightOf(values.get("font-weight")!, parent.fontWeight) ?? parent.fontWeight : parent.fontWeight,
         hidden: parent.hidden || display === "none" || visibility === "hidden" || values.get("--linea-sr-only") === "1",
         variables,
+    }
+}
+
+// One element's style as it would be with other classes (a fix applied to it): the page's own rules,
+// its inline style and the new classes in the cascade, as the browser would pick between them, under its
+// parent's style. The element keeps its place in the tree, so a rule's combinators still read it there.
+export const styleWithClasses = (node: HtmlElement, classes: string[], parent: ComputedStyle, sheet: StyleSheet, width: number): ComputedStyle => {
+    const own = node.classes
+    node.classes = classes
+    try {
+        return styleOf(node, parent, sheet, width)
+    } finally {
+        node.classes = own
     }
 }
 
