@@ -50,10 +50,11 @@ const designCss = async (html: string) => {
 const work = mkdtempSync(path.join(tmpdir(), "linea-frame-"))
 afterAll(() => rmSync(work, { recursive: true, force: true }))
 
-type Track = { checked: boolean; track: string }
+type Track = { checked: boolean; track: string; border?: string; width?: string; knob?: string }
 
-// Each checkbox's id, whether it's checked, and the background its <label for> track is painted
-const renderSwitches = async (html: string): Promise<Record<string, Track>> => {
+// Each checkbox's id, whether it's checked, and the background its <label for> track is painted; with
+// `outline`, its track's border color and width and its after: knob's fill too
+const renderSwitches = async (html: string, outline = false): Promise<Record<string, Track>> => {
     const css = await designCss(html)
     const purify = readFileSync(require.resolve("dompurify/dist/purify.min.js"), "utf8")
     const config = { ...DESIGN_SANITIZE_CONFIG, ALLOWED_URI_REGEXP: undefined }
@@ -69,6 +70,7 @@ const result = {}
 for (const input of frame.querySelectorAll('input[type="checkbox"]')) {
     const track = frame.querySelector('label[for="' + input.id + '"]')
     result[input.id] = { checked: input.checked, track: track ? getComputedStyle(track).backgroundColor : null }
+    if (${outline} && track) Object.assign(result[input.id], { border: getComputedStyle(track).borderTopColor, width: getComputedStyle(track).borderTopWidth, knob: getComputedStyle(track, "::after").backgroundColor })
 }
 document.getElementById("result").textContent = JSON.stringify(result)
 </script></body></html>`
@@ -78,6 +80,12 @@ document.getElementById("result").textContent = JSON.stringify(result)
     const json = /<pre id="result">([\s\S]*?)<\/pre>/.exec(dom)?.[1]
     if (!json) throw new Error("The page reported nothing")
     return JSON.parse(json.replace(/&quot;/g, '"').replace(/&amp;/g, "&"))
+}
+
+// A computed color as rgb(): Chrome writes what a color-mix() makes as color(srgb r g b), in fractions
+const asRgb = (value: string) => {
+    const srgb = /^color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)\)$/.exec(value)
+    return srgb ? `rgb(${srgb.slice(1, 4).map((part) => Math.round(Number(part) * 255)).join(", ")})` : value
 }
 
 // Run 4's settings, with its contract's colors as variables, the way the prompt now asks
@@ -106,6 +114,46 @@ describe.skipIf(!chrome)("switches as the design's frame paints them (headless C
         const html = withVariables(RUN4_SETTINGS_INITIAL).replace("</style>", ".peer:checked ~ .peer-checked\\:c-primary-bg { background-color: var(--c-primary); }\n</style>")
         const switches = await renderSwitches(html)
         expect(SWITCHES.map((id) => switches[id])).toEqual([{ checked: true, track: PRIMARY }, { checked: false, track: MUTED }])
+    }, 90_000)
+
+    it("the off track's tint, a color-mix of two contract variables, paints the color the check reads (#D0CFCD), and on stays primary", async () => {
+        const tint = "bg-[color-mix(in_srgb,var(--c-muted-foreground)_30%,var(--c-card))]"
+        const html = withVariables(RUN4_SETTINGS_INITIAL.replaceAll("peer-checked:c-primary-bg", "peer-checked:!bg-[var(--c-primary)]").replaceAll("w-11 h-6 c-muted-bg", `w-11 h-6 ${tint}`))
+            .replace("</style>", "[data-generated-ui] { --c-muted-foreground: #6B6A6B; --c-card: #FBFAF7 }\n</style>")
+        const switches = await renderSwitches(html)
+        expect(SWITCHES.map((id) => ({ ...switches[id], track: asRgb(switches[id].track) }))).toEqual([{ checked: true, track: PRIMARY }, { checked: false, track: "rgb(208, 207, 205)" }])
+    }, 90_000)
+
+    it("the outlined off track the check names when no fill fits paints the card's color, its tinted outline over the track's c-border, and a muted knob only when off", async () => {
+        const stroke = "!border-[color-mix(in_srgb,var(--c-muted-foreground)_30%,var(--c-card))]"
+        const html = withVariables(RUN4_SETTINGS_INITIAL.replaceAll("peer-checked:c-primary-bg", "peer-checked:!bg-[var(--c-primary)]").replaceAll("w-11 h-6 c-muted-bg", `w-11 h-6 bg-[var(--c-card)] !border ${stroke}`).replaceAll("after:bg-white", "after:bg-[var(--c-muted-foreground)] peer-checked:after:!bg-white"))
+            .replace("</style>", "[data-generated-ui] { --c-muted-foreground: #6B6A6B; --c-card: #FBFAF7 }\n</style>")
+        expect(html).toContain("c-border after:border")
+        const switches = await renderSwitches(html, true)
+        const off = switches[SWITCHES[1]]
+        expect(off.checked).toBe(false)
+        // The card #FBFAF7, outlined in #D0CFCD (not c-border's #DAD9D7), with a #6B6A6B knob
+        expect({ track: asRgb(off.track), border: asRgb(off.border!), knob: asRgb(off.knob!) }).toEqual({ track: "rgb(251, 250, 247)", border: "rgb(208, 207, 205)", knob: "rgb(107, 106, 107)" })
+        // On, the track is the primary and the knob keeps its white
+        expect(switches[SWITCHES[0]].track).toBe(PRIMARY)
+        expect(asRgb(switches[SWITCHES[0]].knob!)).toBe("rgb(255, 255, 255)")
+    }, 90_000)
+
+    it("the outline's !border keeps its width beside a border-0 and the page's own border: 0, and the offered !border-[var(--c-border)] wins over a border color already on the track", async () => {
+        const stroke = "!border-[color-mix(in_srgb,var(--c-muted-foreground)_30%,var(--c-card))]"
+        // The first switch outlined, the second given the offered border, each beside what took a plain one away
+        const page = (bang: string) => withVariables(RUN4_SETTINGS_INITIAL.replaceAll("peer-checked:c-primary-bg", "peer-checked:!bg-[var(--c-primary)]"))
+            .replace("w-11 h-6 c-muted-bg", `w-11 h-6 bg-[var(--c-card)] ${bang}border ${stroke} border-0`)
+            .replace("w-11 h-6 c-muted-bg", `w-11 h-6 c-muted-bg border-2 border-transparent ${bang}border ${bang}border-[var(--c-border)]`)
+            .replace("</style>", "[data-generated-ui] { --c-muted-foreground: #6B6A6B; --c-card: #FBFAF7; --c-border: #9A9893 }\n[data-generated-ui] label { border: 0 }\n</style>")
+        const drawn = async (bang: string) => {
+            const switches = await renderSwitches(page(bang), true)
+            return SWITCHES.map((id) => ({ width: switches[id].width, border: asRgb(switches[id].border!) }))
+        }
+        // With the !, as the check writes them: 1px each, the outline's #D0CFCD and the border's #9A9893
+        expect(await drawn("!")).toEqual([{ width: "1px", border: "rgb(208, 207, 205)" }, { width: "1px", border: "rgb(154, 152, 147)" }])
+        // Without it, neither is drawn at all
+        expect((await drawn("")).map(({ width }) => width)).toEqual(["0px", "0px"])
     }, 90_000)
 
     it("but the ! fix without the variable declared paints nothing either", async () => {

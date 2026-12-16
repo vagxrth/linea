@@ -77,7 +77,8 @@ type StreamDesignOptions = {
 // charging `cost` credits once output starts: once per design, the repair call included. Image ids are
 // swapped for the project's image addresses as it streams, and when the model didn't finish the
 // response breaks off, so the client knows not to keep what it got. A client that reads replacements
-// gets the repaired design after the first when the check found errors and the repair has fewer.
+// gets a repaired design after the first when the check found errors, or warnings it marks repairable,
+// and the repair is better (repairIsBetter in src/lib/design-validator.ts).
 export const streamDesign = ({ request, cost, design, attachments }: StreamDesignOptions) => {
     const generation = chargedGeneration(request, cost)
     return generation.respond(generateDesign({

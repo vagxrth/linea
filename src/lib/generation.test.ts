@@ -7,8 +7,8 @@ import { EVAL_FIXTURES } from "../../scripts/eval-fixtures"
 import { buildDesignContract } from "./design-contract"
 import { DESIGN_MAX_OUTPUT_TOKENS, designPrompt, type DesignRequest } from "./design-request"
 import { DESIGN_STREAM_HEADERS, finalDesign, readDesignStream, REPLACEMENT_MARK, RESTART_MARK } from "./design-stream"
-import { classifyProviderError, generateDesign, MAX_RETRY_AFTER, ProviderCallError } from "./design-generation"
-import { DASHBOARD_INITIAL, DASHBOARD_REPAIRED } from "./design-validator.fixtures"
+import { classifyProviderError, generateDesign, MAX_RETRY_AFTER, ProviderCallError, validationContextFor } from "./design-generation"
+import { DASHBOARD_INITIAL, DASHBOARD_REPAIRED, evalRequestFor, RUN5_WORKFLOW_PROFILE } from "./design-validator.fixtures"
 import { validate } from "./design-validator"
 import {
     designContractFor,
@@ -74,15 +74,24 @@ const modelAnswers = (...answers: [chunks: string[], finishReason: string][]) =>
 // A design split into chunks as a model streams it, cut mid-tag
 const inChunks = (html: string, size = 700) => html.match(new RegExp(`[\\s\\S]{1,${size}}`, "g"))!
 
+// The real setTimeout, before any test spies on it
+const realSetTimeout = globalThis.setTimeout
+// The waits between retries (about 1s, then about 5s) pass at once here, or a test that retries would
+// sit through them; the tests that check them read them with waitsDuring. A call's own deadlines run on
+// node:timers, which this doesn't reach.
+const skipWaits = () => vi.spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, ms?: number) => realSetTimeout(callback, (ms ?? 0) >= 500 ? 0 : ms)) as typeof setTimeout)
+
 beforeEach(() => {
     vi.clearAllMocks()
     vi.spyOn(console, "error").mockImplementation(() => {})
     vi.spyOn(console, "warn").mockImplementation(() => {})
     vi.spyOn(console, "info").mockImplementation(() => {})
+    skipWaits()
 })
 
 afterEach(() => {
     vi.unstubAllGlobals()
+    if (vi.isMockFunction(globalThis.setTimeout)) vi.mocked(globalThis.setTimeout).mockRestore()
 })
 
 describe("getStyleGuide", () => {
@@ -263,7 +272,41 @@ describe("the check, and its one repair", () => {
         // The repair still had errors, and that's the end of it: one design, one repair
         expect(streamText).toHaveBeenCalledTimes(2)
         expect(ConsumeCreditsQuery).toHaveBeenCalledTimes(1)
-        expect(checkLine()).toContain('"repair":"discarded","discarded":"no fewer errors"')
+        expect(checkLine()).toContain('"repair":"discarded","discarded":"not better"')
+    })
+
+    // The repaired dashboard with one leftover gray hairline: no error, one warning the repair is sent for
+    const grayLine = DASHBOARD_REPAIRED.replace('<tr data-node="row-1" class="border-b c-border">', '<tr data-node="row-1" class="border-b border-zinc-200">')
+    const grayLineSent = resolveDesignHtml(grayLine, manifest, colors)
+
+    it("repairs a design whose only problem is a warning the repair is sent for, a gray hairline, and keeps the repair that fixes it", async () => {
+        expect(grayLine).not.toBe(DASHBOARD_REPAIRED)
+        charged()
+        modelAnswers([inChunks(grayLine), "stop"], [inChunks(DASHBOARD_REPAIRED), "stop"])
+
+        const text = await (await streamDesign({ request: request(), cost: 1, design, attachments: [] })).text()
+
+        expect(text).toBe(`${grayLineSent}${REPLACEMENT_MARK}${passing}`)
+        expect(streamText).toHaveBeenCalledTimes(2)
+        expect(ConsumeCreditsQuery).toHaveBeenCalledTimes(1)
+        const repairText = ((vi.mocked(streamText).mock.calls[1][0].messages![0].content) as { text: string }[])[0].text
+        expect(repairText).toContain("- Color #E4E4E7 isn't in the design contract: border-zinc-200. Use the contract's colors instead: here --c-border (c-border in place of border-zinc-200).")
+        expect(checkLine()).toBe('[design-check] {"mode":"initial","errors":0,"warnings":1,"repairable":1,"kinds":{},"after":{"errors":0,"warnings":0,"kinds":{}},"repair":"kept"}')
+    })
+
+    it("keeps the first design over a repair that leaves the hairline, or fixes it and brings in an error", async () => {
+        charged()
+        modelAnswers([inChunks(grayLine), "stop"], [inChunks(grayLine), "stop"])
+        const same = await (await streamDesign({ request: request(), cost: 1, design, attachments: [] })).text()
+        expect(finalDesign(same)).toBe(grayLineSent)
+        expect(checkLine()).toContain('"repair":"discarded","discarded":"not better"')
+
+        vi.mocked(console.info).mockClear()
+        // Its hairline fixed, but a made-up name brought in
+        modelAnswers([inChunks(grayLine), "stop"], [inChunks(DASHBOARD_REPAIRED.replace("Wholesale account", "Bob Johnson")), "stop"])
+        const traded = await (await streamDesign({ request: request(), cost: 1, design, attachments: [] })).text()
+        expect(finalDesign(traded)).toBe(grayLineSent)
+        expect(checkLine()).toContain('"after":{"errors":1,"warnings":0,"kinds":{"name":1}},"repair":"discarded","discarded":"not better"')
     })
 
     it("keeps the first design when the repair stops before it's finished", async () => {
@@ -365,6 +408,37 @@ describe("the check, and its one repair", () => {
     })
 })
 
+describe("run 5's profile page (eval-2026-12-04/workflow-profile.html), through the repair as it is", () => {
+    const design = evalRequestFor("eval-2026-12-04/workflow-profile.html")
+    const colors = { fill: design.contract.colors.muted, ink: design.contract.colors.mutedForeground }
+    const request = () => new Request("http://localhost/api/generate", { method: "POST", headers: DESIGN_STREAM_HEADERS })
+    const checkLine = () => vi.mocked(console.info).mock.calls.map(([line]) => String(line)).find((line) => line.startsWith("[design-check]"))
+    // Its two browser checkboxes, sized and colored with c-input-bg but left to the browser's own blue
+    const BARE = 'class="w-4 h-4 rounded c-input-bg c-ring"'
+    // What the repair prompt asks for: accent-[var(--c-primary)] added in place (the page declares
+    // --c-primary already), every id and data-node kept
+    const restyled = RUN5_WORKFLOW_PROFILE.replaceAll(BARE, 'class="accent-[var(--c-primary)] w-4 h-4 rounded c-input-bg c-ring"')
+
+    it("has its bare checkboxes restyled by one repair, which is kept, for one credit", async () => {
+        expect(RUN5_WORKFLOW_PROFILE.split(BARE)).toHaveLength(3)
+        vi.mocked(ConsumeCreditsQuery).mockResolvedValue({ ok: true, balance: 3 } as Awaited<ReturnType<typeof ConsumeCreditsQuery>>)
+        modelAnswers([inChunks(RUN5_WORKFLOW_PROFILE), "stop"], [inChunks(restyled), "stop"])
+
+        const text = await (await streamDesign({ request: request(), cost: 1, design, attachments: [] })).text()
+
+        // The repair was sent the control error alone, with the fix it names
+        expect(streamText).toHaveBeenCalledTimes(2)
+        const repairText = ((vi.mocked(streamText).mock.calls[1][0].messages![0].content) as { text: string }[])[0].text
+        expect(repairText).toContain("Fix only these, and change nothing else:\n- 2 unstyled browser checkboxes (in #notif-dispatch, #notif-care): the browser's own blue, off the palette. Restyle each one, keeping its id and data-node: at least accent-[var(--c-primary)]")
+        expect(repairText.match(/\n- /g)).toHaveLength(1)
+        // Kept: the client ends on the restyled page, which the check finds clean
+        expect(finalDesign(text)).toBe(resolveDesignHtml(restyled, design.manifest, colors))
+        expect(validateFor(finalDesign(text), design.contract, validationContextFor(design))).toEqual([])
+        expect(checkLine()).toBe('[design-check] {"mode":"workflow","errors":1,"warnings":0,"kinds":{"control":1},"after":{"errors":0,"warnings":0,"kinds":{}},"repair":"kept"}')
+        expect(ConsumeCreditsQuery).toHaveBeenCalledTimes(1)
+    })
+})
+
 describe("a design that stops before it's finished", () => {
     const contract = buildDesignContract(EVAL_FIXTURES[1].guide)
     const manifest = buildImageManifest([])
@@ -418,17 +492,15 @@ describe("a design that stops before it's finished", () => {
         expect(designLines().map((line) => /"attempt":(\d)/.exec(line)![1])).toEqual(["1", "2", "3"])
     })
 
-    it("waits 500ms, then 1500ms, before the retries", async () => {
+    it("waits about 1s, then about 5s, each with jitter, before the retries", async () => {
         const waits: number[] = []
-        const real = globalThis.setTimeout
-        vi.spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, ms?: number) => {
-            if (ms === 500 || ms === 1500) waits.push(ms)
-            return real(callback, 0)
+        vi.mocked(globalThis.setTimeout).mockImplementation(((callback: () => void, ms?: number) => {
+            if ((ms ?? 0) >= 500) waits.push(ms!)
+            return realSetTimeout(callback, 0)
         }) as typeof setTimeout)
         modelAnswers([half, "unknown"], [half, "unknown"], [inChunks(DASHBOARD_REPAIRED), "stop"])
-        for await (const chunk of generateDesign({ model: { modelId: "gemini-2.5-flash" } as never, design, attachments: [], repair: false, retry: true })) void chunk
-        expect(waits).toEqual([500, 1500])
-        vi.mocked(globalThis.setTimeout).mockRestore()
+        for await (const chunk of generateDesign({ model: { modelId: "gemini-2.5-flash" } as never, design, attachments: [], repair: false, retry: true, retryJitter: () => 120 })) void chunk
+        expect(waits).toEqual([1120, 5120])
     })
 
     it("breaks off when all three attempts stop early: never a fourth", async () => {
@@ -494,7 +566,7 @@ describe("a call the model's provider fails", () => {
     const repaired = resolveDesignHtml(DASHBOARD_REPAIRED, manifest, colors)
     const charged = () => vi.mocked(ConsumeCreditsQuery).mockResolvedValue({ ok: true, balance: 3 } as Awaited<ReturnType<typeof ConsumeCreditsQuery>>)
     const designLines = () => vi.mocked(console.info).mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith("[design] ")).map((line) => JSON.parse(line.slice(9)))
-    const quick = { model: { modelId: "gemini-2.5-flash" } as never, design, attachments: [], repair: false, retry: true, retryDelays: [0, 0] as const }
+    const quick = { model: { modelId: "gemini-2.5-flash" } as never, design, attachments: [], repair: false, retry: true, retryDelays: [0, 0] as const, repairRetryDelay: 0 }
     const drain = async (generator: AsyncGenerator<string>) => { let text = ""; for await (const chunk of generator) text += chunk; return text }
 
     beforeEach(() => vi.spyOn(console, "info").mockImplementation(() => {}))
@@ -549,19 +621,74 @@ describe("a call the model's provider fails", () => {
         expect(designLines().map(({ attempt, error }) => [attempt, error])).toEqual([[1, "http 503"], [2, "http 503"], [3, "http 503"]])
     })
 
-    it("waits 500ms then 1500ms plus jitter, or a 429's longer Retry-After", async () => {
+    // The waits generateDesign makes, from setTimeout, while the calls themselves answer at once
+    const waitsDuring = async (run: () => Promise<unknown>) => {
         const waits: number[] = []
-        const real = globalThis.setTimeout
-        vi.spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, ms?: number) => {
+        vi.mocked(globalThis.setTimeout).mockImplementation(((callback: () => void, ms?: number) => {
             if ((ms ?? 0) >= 500) waits.push(ms!)
-            return real(callback, 0)
+            return realSetTimeout(callback, 0)
         }) as typeof setTimeout)
+        await run()
+        return waits
+    }
+
+    it("waits about 1s then about 5s plus jitter, or a 429's longer Retry-After", async () => {
         modelFails(providerError(503))
-        modelFails(providerError(429, { responseHeaders: { "retry-after": "4" } }))
+        modelFails(providerError(429, { responseHeaders: { "retry-after": "8" } }))
         modelAnswers([inChunks(DASHBOARD_REPAIRED), "stop"])
-        await drain(generateDesign({ ...quick, retryDelays: undefined, retryJitter: () => 120 }))
-        expect(waits).toEqual([620, 4000])
-        vi.mocked(globalThis.setTimeout).mockRestore()
+        expect(await waitsDuring(() => drain(generateDesign({ ...quick, retryDelays: undefined, retryJitter: () => 120 })))).toEqual([1120, 8000])
+    })
+
+    it("jitters each wait by 0 to 0.25s on its own, never below the wait", async () => {
+        const random = vi.spyOn(Math, "random")
+        try {
+            for (const value of [0, 0.5, 0.999]) {
+                random.mockReturnValue(value)
+                modelFails(providerError(503))
+                modelFails(providerError(503))
+                modelAnswers([inChunks(DASHBOARD_REPAIRED), "stop"])
+                const jitter = Math.round(value * 250)
+                expect(await waitsDuring(() => drain(generateDesign({ ...quick, retryDelays: undefined })))).toEqual([1000 + jitter, 5000 + jitter])
+            }
+        } finally {
+            random.mockRestore()
+        }
+    })
+
+    it("stops waiting when the request is cancelled during a wait, and makes no further attempt", async () => {
+        // One failed call, and nothing queued after it: a second attempt would find no answer
+        modelFails(providerError(503))
+        const user = new AbortController()
+        // The waits run in full here, and the request is cancelled 50ms into the first
+        vi.mocked(globalThis.setTimeout).mockImplementation(((callback: () => void, ms?: number) => {
+            if ((ms ?? 0) >= 500) realSetTimeout(() => user.abort(), 50)
+            return realSetTimeout(callback, ms)
+        }) as typeof setTimeout)
+        const started = performance.now()
+        await expect(drain(generateDesign({ ...quick, retryDelays: [5_000, 5_000], abortSignal: user.signal }))).rejects.toBeInstanceOf(ProviderCallError)
+        expect(performance.now() - started).toBeLessThan(1_000)
+        expect(streamText).toHaveBeenCalledTimes(1)
+    })
+
+    it("waits no longer than 10s for a 429's Retry-After, however long it asks for", async () => {
+        modelFails(providerError(429, { responseHeaders: { "retry-after": "30" } }))
+        modelFails(providerError(503))
+        modelAnswers([inChunks(DASHBOARD_REPAIRED), "stop"])
+        expect(await waitsDuring(() => drain(generateDesign({ ...quick, retryDelays: undefined, retryJitter: () => 120 })))).toEqual([10_000, 5120])
+        expect(streamText).toHaveBeenCalledTimes(3)
+    })
+
+    it("waits 0.5s plus jitter before the repair's retry, whatever the design's own retries took", async () => {
+        modelFails(providerError(503))
+        modelFails(providerError(503))
+        modelAnswers([inChunks(DASHBOARD_INITIAL), "stop"])
+        modelFails(providerError(503))
+        modelAnswers([inChunks(DASHBOARD_REPAIRED), "stop"])
+        let text = ""
+        const waits = await waitsDuring(async () => { text = await drain(generateDesign({ ...quick, repair: true, retryDelays: undefined, repairRetryDelay: undefined, retryJitter: () => 120 })) })
+        expect(waits).toEqual([1120, 5120, 620])
+        expect(streamText).toHaveBeenCalledTimes(5)
+        expect(finalDesign(text)).toBe(repaired)
     })
 
     it("shares the three attempts with a design that stops early: a cut-off design, then a 503, then one more, and no fourth", async () => {
