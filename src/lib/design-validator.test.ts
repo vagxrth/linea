@@ -526,7 +526,7 @@ describe("switch tracks", () => {
     // The outline a message names when no fill fits: the card's own color, the outline's class, its color,
     // and how that shows on the card
     const outlined = (issue: Issue) => {
-        const [, card, stroke, hex, ratio] = /Draw the off track in bg-\[var\(--c-card\)\] \((#[0-9A-F]{6}), the card's own color, outlined: [^)]*\)(?: in place of its .+?)?, with a 1px outline: !border (?:!border-solid )?(!border-\[\S+\]) \((#[0-9A-F]{6}), ([\d.]+):1 on the card\)/.exec(issue.message)!
+        const [, card, stroke, hex, ratio] = /Draw the off track in bg-\[var\(--c-card\)\] \((#[0-9A-F]{6}), the card's own color, outlined: [^)]*\)(?: in place of its .+?)?, with a 1px outline: !border (!border-\[\S+\]) \((#[0-9A-F]{6}), ([\d.]+):1 on the card\)/.exec(issue.message)!
         return { card, stroke, hex, ratio: Number(ratio) }
     }
     // How far from gray a color looks: OKLCH chroma, under 0.05 for a gray
@@ -1154,77 +1154,6 @@ describe("switch tracks", () => {
         const [issue] = denseTracks(page)
         // The pale accent (#5EEAD4), not the primary: a gray darker than it
         expect(suggested(issue)).toMatchObject({ swap: "bg-[var(--c-muted-foreground)]", onColor: "#5EEAD4" })
-    })
-
-    it("takes the on color from the page's CSS rule the cascade picks, and only from one that wins over the track's off fill", () => {
-        // On run 4's primary (#4F6F52) a muted track takes the tint; on its tan accent (#C9A27E), 2.25:1 from the card, an outline
-        const withCss = (fill: string, css: string, attributes = "") => onCard(`<button type="button" role="switch" aria-checked="false" class="toggle relative w-11 h-6 rounded-full ${fill}"${attributes}><span class="sr-only">Email me</span></button>`)
-            .replace("</style>", `[data-generated-ui] { --c-accent: #C9A27E } ${css}</style>`)
-        const ACCENT = '.toggle[aria-checked="true"] { background-color: var(--c-accent) }'
-        const PRIMARY = '.toggle[aria-checked="true"] { background-color: var(--c-primary) }'
-        // Of two rules alike, the later
-        expect(suggested(tracks(withCss("c-muted-bg", `${ACCENT} ${PRIMARY}`))[0])).toMatchObject({ swap: TINT, onColor: "#4F6F52" })
-        // A more specific one, though earlier
-        expect(tracks(withCss("c-muted-bg", `#plan ${ACCENT} ${PRIMARY}`))[0].message).toContain("the card and the on color #C9A27E are 2.25:1 apart")
-        // A rule that paints the accent over a #6B6A6B track: off and on stand 2.30:1 apart
-        expect(tracks(withCss("bg-[var(--c-muted-foreground)]", ACCENT))).toEqual([])
-        // One the off fill wins over never paints, so the track is read as turning on to the primary, 1.05:1 from it:
-        // an inline style, an !bg- class, a stronger rule for the track, or a :checked on a <button>, which is never checked
-        const alike = (html: string) => tracks(html).map((issue) => issue.key)
-        expect(alike(withCss("", ACCENT, ' style="background-color: #6B6A6B"'))).toEqual(["switch-track|alike|#6B6A6B|#4F6F52"])
-        expect(alike(withCss("!bg-[var(--c-muted-foreground)]", ACCENT))).toEqual(["switch-track|alike|#6B6A6B|#4F6F52"])
-        expect(alike(withCss("", `[data-generated-ui] #plan .toggle { background-color: #6B6A6B } ${ACCENT}`))).toEqual(["switch-track|alike|#6B6A6B|#4F6F52"])
-        expect(alike(withCss("bg-[var(--c-muted-foreground)]", ".toggle:checked { background-color: var(--c-accent) }"))).toEqual(["switch-track|alike|#6B6A6B|#4F6F52"])
-    })
-
-    it("reads a track's border width and style as Tailwind and the browser draw them", () => {
-        const run5 = evalRequestFor("eval-2026-12-04/workflow-settings.html").contract
-        const flagged = (classes: string, css = "", attributes = "") => tracks(beigeSwitch(classes, css).replace('aria-checked="false"', `aria-checked="false"${attributes}`), run5).length
-        // Tailwind's last width class wins, whatever the attribute's order: border-2 comes after border-0
-        expect(flagged(`bg-[var(--c-card)] border-0 border-2 ${BEIGE_STROKE}`)).toBe(0)
-        expect(flagged(`bg-[var(--c-card)] border-2 border-0 ${BEIGE_STROKE}`)).toBe(0)
-        // Any width it draws
-        for (const width of ["border-1", "border-3", "border-[1px]"]) expect(flagged(`bg-[var(--c-card)] ${width} ${BEIGE_STROKE}`)).toBe(0)
-        // A width with the ! takes one without away
-        expect(flagged(`bg-[var(--c-card)] border !border-0 ${BEIGE_STROKE}`)).toBe(1)
-        // The page's own CSS: a width as a keyword, and a border in the track's text color
-        const own = (css: string) => flagged("switch-track", ` .switch-track { background-color: var(--c-card); ${css} }`)
-        expect(own("border-width: thin; border-color: #615C5E")).toBe(0)
-        expect(own("color: #615C5E; border: 1px solid")).toBe(0)
-        // A border-top alone doesn't outline it
-        expect(own("border-top: 1px solid #615C5E")).toBe(1)
-        // border-none sets the --tw-border-style that every border draws with: neither the page's width nor an
-        // !border draws past it, unless an !border-solid pins the style
-        expect(flagged("switch-track border-none", " .switch-track { background-color: var(--c-card); border-width: 2px; border-color: #615C5E }")).toBe(1)
-        expect(flagged(`bg-[var(--c-card)] border-none !border ${BEIGE_STROKE}`)).toBe(1)
-        expect(flagged(`bg-[var(--c-card)] border-hidden !border ${BEIGE_STROKE}`)).toBe(1)
-        expect(flagged(`bg-[var(--c-card)] border-none !border !border-solid ${BEIGE_STROKE}`)).toBe(0)
-        // An inline style with the ! wins over an !border
-        expect(flagged(`bg-[var(--c-card)] !border ${BEIGE_STROKE}`, "", ' style="border: 0 !important"')).toBe(1)
-        // So past a border-none the outline is written with !border-solid
-        const [issue] = tracks(beigeSwitch("c-muted-bg border-none"), run5)
-        expect(issue.message).toContain(`with a 1px outline: !border !border-solid ${BEIGE_STROKE} (#BCB1A9, 1.47:1 on the card)`)
-        expect(outlined(issue).stroke).toBe(BEIGE_STROKE)
-    })
-
-    it("judges a gray line by the border drawn once the repair swaps it: never one a later color, a dark: one or an inline style wins over, and at its own opacity", () => {
-        // A border color that shows on run 4's card (#9A9893, 2.98:1), which a gray line is swapped for
-        const darkBorder = paletted({ border: "#9A9893" })
-        const page = (fill: string, attributes = "") => pageOn(darkBorder, `<section id="plan" class="c-card-bg p-4">${knobbed(fill).replace("<div class=", `<div${attributes} class=`)}</section>`).replace("</style>", " .c-border { border-color: var(--c-border); }</style>")
-        const faint = (fill: string, attributes = "") => tracks(page(fill, attributes), darkBorder).filter((issue) => issue.key.startsWith("switch-track|faint")).length
-        // Swapped, the line shows
-        expect(faint("bg-[#EEEDEA] border border-gray-200")).toBe(0)
-        // But not where another color wins over the swap: the frame's dark: one, a later class, an inline style
-        expect(faint("bg-[#EEEDEA] border border-gray-200 dark:border-white/10")).toBe(1)
-        expect(faint("bg-[#EEEDEA] border-2 border-transparent border-gray-300")).toBe(1)
-        expect(faint("bg-[#EEEDEA] border border-gray-300 border-white")).toBe(1)
-        expect(faint("bg-[#EEEDEA] border border-gray-300", ' style="border-color: transparent"')).toBe(1)
-        // At its own opacity: the swap keeps the /20
-        expect(faint("bg-[#EEEDEA] border border-gray-400/20")).toBe(1)
-        // A side's line, swapped for a side's, doesn't outline it
-        expect(faint("bg-[#EEEDEA] border border-transparent border-t-gray-400")).toBe(1)
-        // Nor a line swapped for c-border on a page that never writes .c-border, which paints nothing
-        expect(tracks(page("bg-[#EEEDEA] border border-gray-200").replace(" .c-border { border-color: var(--c-border); }", ""), darkBorder).filter((issue) => issue.key.startsWith("switch-track|faint"))).toHaveLength(1)
     })
 
     it("names the knob of a switch the page's CSS turns on by its markup: aria-checked: on a role=\"switch\", whatever the other tracks turn on with", () => {

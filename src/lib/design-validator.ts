@@ -1,7 +1,7 @@
 import { BANNED_COPY_WORDS } from "../prompts/design"
 import { COLOR_ROLES, CONTRAST_PAIRS, LARGE_TEXT_CONTRAST, NORMAL_TEXT_CONTRAST, contrastRatio, luminance, type ColorRole, type DesignContract } from "./design-contract"
 import { colorsIn, over, parseColor, rgbToOklch, tailwindColor, toHex, type Rgba } from "./design-colors"
-import { compareClassNames, computeStyles, drawnColors, matchesSelector, parseDeclarations, parseSelector, parseStylesheet, resolveVariables, splitOutside, styleWithClasses, utility, type ComputedStyle, type Declaration, type StyleRule } from "./design-styles"
+import { computeStyles, drawnColors, matchesSelector, parseDeclarations, parseSelector, parseStylesheet, resolveVariables, splitOutside, utility, type ComputedStyle } from "./design-styles"
 import { clipText, describeElement, elementChildren, elementsOf, isWithin, nearestLandmark, ownText, parseHtml, textContent, ROOT, type HtmlElement, type HtmlNode } from "./html-tree"
 
 // Checks a finished design for what a reader would call broken, without judging taste: text that
@@ -935,89 +935,28 @@ const isTrack = (node: HtmlElement, page: Page) => {
     return width === null || height === null || width > height
 }
 
-// Tailwind 4's border classes: a width (border, border-2, border-[1px]) sets border-style to the
-// --tw-border-style a style class (border-none, border-solid) sets, solid when none does
-const BORDER_WIDTH_CLASS = /^border(?:-(\d+(?:\.\d+)?)|-\[(\d*\.?\d+(?:px|rem)|thin|medium|thick)\])?$/
-const BORDER_STYLE_CLASS = /^border-(none|hidden|solid|dashed|dotted|double)$/
-// A CSS border width in px (1px, thin, 0.0625rem), its narrowest side's when it gives several
-const BORDER_KEYWORD: Record<string, number> = { thin: 1, medium: 3, thick: 5 }
-const borderPx = (value: string) => Math.min(...value.trim().split(/\s+/).map((part) => BORDER_KEYWORD[part.toLowerCase()] ?? parseFloat(part) * (/rem$/i.test(part) ? 16 : 1)))
-const hides = (line: string) => line.trim().split(/\s+/).some((part) => /^(?:none|hidden)$/i.test(part))
-
-// A track's border classes that apply when off, in the order they apply: the last of a kind wins, one
-// with the ! over any without (a state's, a knob's after:, never)
-const borderClassesOf = (node: HtmlElement, page: Page) => {
-    const style = page.styles.get(node)!
-    const variable = (name: string) => style.variables.get(name) ?? null
-    const attribute = (name: string) => node.attributes.get(name)
-    return node.classes
-        .map((name) => ({ name, base: (splitOutside(name, ":").pop() ?? "").replace(/^!|!$/g, ""), ...utility(name, page.width, variable, attribute) }))
-        .filter((item) => item.applies && (BORDER_WIDTH_CLASS.test(item.base) || BORDER_STYLE_CLASS.test(item.base)))
-        .sort((a, b) => Number(a.important) - Number(b.important) || a.rank - b.rank || compareClassNames(a.base, b.base))
-}
-
-// The --tw-border-style a track's classes set, which every border class of its draws with
-const twBorderStyle = (node: HtmlElement, page: Page) => {
-    const style = borderClassesOf(node, page).findLast(({ base }) => BORDER_STYLE_CLASS.test(base))
-    return style ? BORDER_STYLE_CLASS.exec(style.base)![1] : "solid"
-}
-
-// A track's classes once the repair has swapped its gray lines for the contract's border color, as the
-// gray-line warning on the same page tells it to (border-gray-300 for c-border, or for
-// border-[var(--c-border)] beside another border color); those in the palette aren't swapped
-const withLinesSwapped = (node: HtmlElement, page: Page, contract: DesignContract) => {
-    const palette = new Set(Object.values(contract.colors).map((hex) => hex.toUpperCase()))
-    const borders = node.classes.map(ownBorderColor).filter((found) => found !== null)
-    const otherBorder = borders.length > 1 || borders.some((found) => found.variant)
-    return node.classes.map((name) => {
-        if (!isNeutralLine(name) || isStateClass(name)) return name
-        const color = utility(name, page.width).colors[0]?.color
-        return color && !palette.has(toHex(color)) ? lineReplacement(name, otherBorder) ?? name : name
-    })
-}
-
 // A track with its own border that shows on the card: a 1px line is enough to show where the switch is,
 // if, drawn over the card, it's as far from it as a track would have to be (border-transparent or
-// border-black/5 doesn't set it apart). Its width and style as the browser draws them: Tailwind's last
-// width class (border-2 after border-0, which comes after border), drawn in the --tw-border-style its
-// style classes set (border-none hides even an !border, unless an !border-solid pins it); the page's own
-// CSS wins over a class without the !, a class with the ! over the CSS, and an inline style with the !
-// over both. A border-top alone doesn't outline it. Its color as drawn once the same repair has swapped
-// its gray lines for the contract's border color: whatever wins then, a later class, a dark: one, the
-// page's CSS or an inline style, as the browser picks it.
-const bordered = (node: HtmlElement, page: Page, below: Rgba, contract: DesignContract) => {
-    const style = page.styles.get(node)!
-    const classes = borderClassesOf(node, page)
-    const widthClass = classes.findLast(({ base }) => BORDER_WIDTH_CLASS.test(base))
-    const styleClass = classes.findLast(({ base }) => BORDER_STYLE_CLASS.test(base))
-    const tw = twBorderStyle(node, page)
-    const classWidth = widthClass ? (([, px, arbitrary]) => (px !== undefined ? Number(px) : arbitrary !== undefined ? borderPx(arbitrary) : 1))(BORDER_WIDTH_CLASS.exec(widthClass.base)!) : undefined
-    // An inline style with the ! wins over everything
-    let [pinnedWidth, pinnedLine]: (string | undefined)[] = [undefined, undefined]
-    for (const { property, value } of parseDeclarations(node.attributes.get("style") ?? "").filter(({ important }) => important)) {
-        if (property === "border-width") pinnedWidth = value
-        else if (property === "border-style") pinnedLine = value
-        else if (property === "border") {
-            const parts = splitOutside(value.trim().replace(/\s+/g, " "), " ").filter(Boolean)
-            pinnedLine = parts.find((part) => BORDER_STYLE_CLASS.test(`border-${part.toLowerCase()}`)) ?? "none"
-            pinnedWidth = hides(pinnedLine) ? "0" : parts.find((part) => /^(?:\d|\.|thin|medium|thick)/i.test(part)) ?? "medium"
-        }
-    }
-    const [cssWidth, cssLine] = [style.values.get("border-width"), style.values.get("border-style")]
-    const important = Boolean(widthClass?.important || styleClass?.important)
-    const width = pinnedWidth !== undefined ? borderPx(pinnedWidth)
-        : widthClass?.important ? classWidth!
-            : cssWidth !== undefined ? borderPx(cssWidth)
-                : classWidth ?? 0
-    const line = pinnedLine ?? (important ? tw : cssLine ?? tw)
-    if (!(width > 0) || hides(line)) return false
-    const parent = page.styles.get(node.parent!)!
-    // The contract's border color as the gray-line warning has it declared when the page doesn't
-    const variables = parent.variables.has("--c-border") ? parent : { ...parent, variables: new Map([...parent.variables, ["--c-border", contract.colors.border]]) }
-    const repaired = styleWithClasses(node, withLinesSwapped(node, page, contract), variables, page.sheet, page.width)
-    const written = repaired.values.get("border-color") ?? ""
-    const color = /^\s*currentcolor\s*$/i.test(written) ? repaired.color : parseColor(written) ?? colorsIn(written)[0]?.color
-    return Boolean(color) && contrastRatio(toHex(over(color!, below)), toHex(below)) >= MIN_TRACK_CONTRAST
+// border-black/5 doesn't set it apart). Its width as the browser draws it: a class's (border, border-2),
+// unless border-0 or border-none, or the page's own CSS (border: 0), takes it away again, since those win
+// over it; an !border wins over them all. Its color as the browser draws it (a color-mix() read as the
+// mix), but a gray line's (border-gray-300) in the contract's border color, which the repair swaps it for.
+const bordered = (node: HtmlElement, style: ComputedStyle, below: Rgba, contract: DesignContract) => {
+    const plain = node.classes.filter((name) => !name.includes(":"))
+    const value = (property: string) => style.values.get(`border-${property}`) ?? style.values.get(`border-top-${property}`)
+    const [cssWidth, cssStyle] = [value("width"), value("style")]
+    const cssNone = cssStyle !== undefined && /^(?:none|hidden)$/i.test(cssStyle.trim())
+    const cssOff = cssNone || (cssWidth !== undefined && parseFloat(cssWidth) === 0)
+    const width = plain.some((name) => /^!border(?:-[248])?$|^border(?:-[248])?!$/.test(name))
+        || (cssWidth !== undefined && parseFloat(cssWidth) > 0 && !cssNone)
+        || (plain.some((name) => /^border(?:-[248])?$/.test(name)) && !plain.some((name) => /^border-(?:0|none)$/.test(name)) && !cssOff)
+    // A color with the ! wins over one without; a gray line among those that paint is the contract's border
+    // color once repaired, which (c-border, unlayered) wins over the rest
+    const colors = plain.filter((name) => ownBorderColor(name.replace(/^!|!$/g, "")) !== null)
+    const important = colors.filter((name) => /^!|!$/.test(name))
+    const written = value("color") ?? ""
+    const color = (important.length > 0 ? important : colors).some(isNeutralLine) ? parseColor(contract.colors.border) : parseColor(written) ?? colorsIn(written)[0]?.color
+    return width && Boolean(color) && contrastRatio(toHex(over(color!, below)), toHex(below)) >= MIN_TRACK_CONTRAST
 }
 
 // How far an off track has to stand from the color it turns on to, or off and on look alike
@@ -1072,21 +1011,6 @@ const listed = (items: string[]) => (items.length < 2 ? items.join("") : `${item
 // on a checkbox drawn as the track, and aria-checked: or data-[state=checked]: on a role="switch"
 const ON_VARIANT = /^(?:peer-checked|checked|aria-checked|aria-\[checked=true\]|data-\[state=checked\]|data-checked)$/
 
-// A page rule read as on: its selector with :checked and an on attribute ([aria-checked="true"],
-// [data-state=checked]) taken out, whether its own element has to be checked, and its specificity counting a
-// :checked; null for a rule with no on state, or one only when not checked. Read once per rule, not per track.
-type OnRule = { selector: NonNullable<ReturnType<typeof parseSelector>>; checksItself: boolean; specificity: number } | null
-const ON_RULES = new WeakMap<StyleRule, OnRule>()
-const onRuleOf = (rule: StyleRule): OnRule => {
-    if (ON_RULES.has(rule)) return ON_RULES.get(rule)!
-    const on = rule.text.replace(/:checked\b/gi, "").replace(/\[\s*(aria-checked|data-state)\s*=\s*(["']?)(?:true|checked)\2\s*\]/gi, "[$1]")
-    const subject = splitOutside(rule.text.trim().replace(/\s*([>+~])\s*/g, " "), " ").pop() ?? ""
-    const selector = /:not\([^)]*checked/i.test(rule.text) || on === rule.text ? null : parseSelector(on)
-    const read = selector && { selector, checksItself: /:checked\b/i.test(subject), specificity: rule.specificity + 100 * (rule.text.match(/:checked\b/gi)?.length ?? 0) }
-    ON_RULES.set(rule, read)
-    return read
-}
-
 // The color a track turns on to: its on fill (peer-checked:!bg-[var(--c-primary)], checked:!bg-…,
 // aria-checked:!bg-…, or peer-checked:c-primary-bg, which a check of its own says never shows), drawn
 // over its card, or the contract's color for a variable the page doesn't declare yet (the check for that
@@ -1105,39 +1029,14 @@ const onColorOf = (node: HtmlElement, page: Page, contract: DesignContract, belo
         const color = named ? (contract.colors as Record<string, string>)[roleOfVariable(named[1] ?? named[2])] : undefined
         if (color) return color.toUpperCase()
     }
-    // Or the page's own CSS for it when on (input:checked + .slider, .toggle[aria-checked="true"]): of the
-    // rules that match it read as on, the one the cascade picks, by specificity (a :checked counts, though
-    // the check reads it as a state the page is never in) and then order. A :checked on the track itself
-    // only when it's an input; a <div> is never checked. And only when it wins over the track's off fill:
-    // an inline style, an !bg- class or a stronger rule for it keeps the fill when on.
-    const background = ({ property }: { property: string }) => /^background(?:-color)?$/.test(property)
-    let best: { declaration: Declaration; specificity: number; order: number } | null = null
+    // Or the page's own CSS for it when on (input:checked + .slider, .toggle[aria-checked="true"]): a rule
+    // that matches it read as on, the last background it sets
     for (const rule of page.sheet.rules) {
-        const read = onRuleOf(rule)
-        if (!read || (read.checksItself && node.tag !== "input")) continue
-        const declaration = matchesSelector(node, read.selector) ? rule.declarations.findLast(background) : undefined
-        if (!declaration) continue
-        const { specificity } = read
-        const beats = (other: { declaration: Declaration; specificity: number; order: number }) =>
-            declaration.important !== other.declaration.important ? declaration.important : specificity !== other.specificity ? specificity > other.specificity : rule.order > other.order
-        if (!best || beats(best)) best = { declaration, specificity, order: rule.order }
-    }
-    if (best) {
-        const winner = best
-        const inline = parseDeclarations(node.attributes.get("style") ?? "").filter(background)
-        const pinned = node.classes.some((name) => {
-            const found = utility(name, page.width, variable, (attribute) => node.attributes.get(attribute))
-            return found.applies && found.important && found.colors.some((entry) => entry.property === "background-color")
-        })
-        const offRules = page.sheet.rules.filter((rule) => matchesSelector(node, rule.selector) && rule.declarations.some(background))
-        const shows = !pinned
-            && inline.every((declaration) => winner.declaration.important && !declaration.important)
-            && offRules.every((rule) => {
-                const declaration = rule.declarations.findLast(background)!
-                return winner.declaration.important !== declaration.important ? winner.declaration.important
-                    : winner.specificity !== rule.specificity ? winner.specificity > rule.specificity : winner.order > rule.order
-            })
-        const value = shows ? resolveVariables(winner.declaration.value, style.variables) : ""
+        if (/:not\([^)]*checked/i.test(rule.text)) continue
+        const on = rule.text.replace(/:checked\b/gi, "").replace(/\[\s*(aria-checked|data-state)\s*=\s*(["']?)(?:true|checked)\2\s*\]/gi, "[$1]")
+        const selector = on === rule.text ? null : parseSelector(on)
+        const fill = selector && matchesSelector(node, selector) ? rule.declarations.findLast(({ property }) => /^background(?:-color)?$/.test(property)) : undefined
+        const value = fill ? resolveVariables(fill.value, style.variables) : ""
         const color = parseColor(value) ?? colorsIn(value)[0]?.color
         if (color) return toHex(over(color, below))
     }
@@ -1253,7 +1152,7 @@ const trackIssues = (page: Page, contract: DesignContract): Issue[] => {
         // A fill the card hides: a border that shows draws the switch, or nothing does. Drawn, it still has
         // to look off, a gray 2:1 from on, unless it's the very color of its card (an outlined track's),
         // which looks empty rather than on.
-        if (ratio < MIN_TRACK_CONTRAST && !bordered(node, page, below, contract)) found.faint.push({ ...off, ratio })
+        if (ratio < MIN_TRACK_CONTRAST && !bordered(node, style, below, contract)) found.faint.push({ ...off, ratio })
         else if (track !== surface && (!neutral(track) || track === primary || track === accent)) found["looks-on"].push({ ...off, ratio })
         else if (contrastRatio(track, off.on) < MIN_ON_OFF_CONTRAST) found.alike.push({ ...off, ratio: contrastRatio(track, off.on) })
     }
@@ -1283,9 +1182,6 @@ const trackIssues = (page: Page, contract: DesignContract): Issue[] => {
         return [...parts.values()]
     }
     const declared = declaredVariables(page)
-    // An !border-solid beside a border the fix adds, when a border-none or border-hidden on a track would
-    // hide it: those set the --tw-border-style that even an !border draws with
-    const solidFor = (tracks: OffTrack[]) => (tracks.some(({ node }) => hides(twBorderStyle(node, page))) ? " !border-solid" : "")
     // Where the tracks are; and, when a problem's tracks take fixes of their own, the classes they turn on
     // with, which tell apart switches in one place
     const where = (tracks: OffTrack[], apart: boolean) => {
@@ -1337,7 +1233,7 @@ const trackIssues = (page: Page, contract: DesignContract): Issue[] => {
             ? `${pairs.length === 1 ? `the card and the on color ${first.on} are ${rooms[0].toFixed(2)}:1 apart` : `each card and its on color (${listed(ons)}) are under ${(MIN_TRACK_CONTRAST * MIN_ON_OFF_CONTRAST).toFixed(1)}:1 apart`}, too close for a fill between them that shows on the card at ${MIN_TRACK_CONTRAST}:1 and stands ${MIN_ON_OFF_CONTRAST}:1 from on`
             : `no neutral fill in the contract shows on the card at ${MIN_TRACK_CONTRAST}:1 and stands ${MIN_ON_OFF_CONTRAST}:1 from ${onColor}${rooms.every((room) => room >= MIN_ON_OFF_CONTRAST) ? " on the card's side of it" : ""}`
         const hidden = pairs.filter(({ surface }) => contrastRatio(colors.card, surface) < MIN_TRACK_CONTRAST)
-        const stroke = `!border${solidFor(tracks)} !border-[${fix.stroke.arbitrary}]`
+        const stroke = `!border !border-[${fix.stroke.arbitrary}]`
         // A gray knob that shows on the card-colored track: the muted text color, or as much of it toward
         // the card as is a gray when it's itself a color (#606F9D, from a navy text color); the outline's
         // own color at the least
@@ -1378,13 +1274,13 @@ const trackIssues = (page: Page, contract: DesignContract): Issue[] => {
                 // A 1px border does as well, when the contract's border color is a gray that shows on their
                 // cards, on the card's side of on as an outline would be, and the fill it keeps looks off: a gray
                 // 2:1 from on. With the !, since a border color or a border-0 already on the track, or the
-                // page's own border: 0, would win over it, and with !border-solid past a border-none.
+                // page's own border: 0, would win over it.
                 const border = colors.role("border")
                 const partPairs = pairsOf(part.tracks)
                 const onCards = Math.min(...partPairs.map(({ surface }) => contrastRatio(border.hex, surface)))
                 const kept = part.tracks.every(({ track, on }) => neutral(track) && track !== primary && track !== accent && contrastRatio(track, on) >= MIN_ON_OFF_CONTRAST)
                 const offer = kept && colors.usable(border.hex) && onCards >= MIN_TRACK_CONTRAST && partPairs.every((pair) => paleOn(pair) || cardSide(border.hex, pair))
-                    ? ` Or instead keep the track's fill and give the track a 1px border: !border${solidFor(part.tracks)} !border-[var(--c-border)] (${border.hex}, ${onCards.toFixed(2)}:1)${declarationNote("!border-[var(--c-border)]", declared, contract)}${outlined ? ", with its knob as it is" : ""}.`
+                    ? ` Or instead keep the track's fill and give the track a 1px border: !border !border-[var(--c-border)] (${border.hex}, ${onCards.toFixed(2)}:1)${declarationNote("!border-[var(--c-border)]", declared, contract)}${outlined ? ", with its knob as it is" : ""}.`
                     : ""
                 issues.push({
                     ...issue,

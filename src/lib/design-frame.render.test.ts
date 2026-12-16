@@ -156,22 +156,6 @@ describe.skipIf(!chrome)("switches as the design's frame paints them (headless C
         expect((await drawn("")).map(({ width }) => width)).toEqual(["0px", "0px"])
     }, 90_000)
 
-    it("past a border-none or border-hidden, the outline and the offered border draw only with !border-solid, since those set the --tw-border-style an !border draws with", async () => {
-        const stroke = "!border-[color-mix(in_srgb,var(--c-muted-foreground)_30%,var(--c-card))]"
-        const page = (solid: string) => withVariables(RUN4_SETTINGS_INITIAL.replaceAll("peer-checked:c-primary-bg", "peer-checked:!bg-[var(--c-primary)]"))
-            .replace("w-11 h-6 c-muted-bg", `w-11 h-6 bg-[var(--c-card)] border-none !border${solid} ${stroke}`)
-            .replace("w-11 h-6 c-muted-bg", `w-11 h-6 c-muted-bg border-hidden !border${solid} !border-[var(--c-border)]`)
-            .replace("</style>", "[data-generated-ui] { --c-muted-foreground: #6B6A6B; --c-card: #FBFAF7; --c-border: #9A9893 }\n</style>")
-        const drawn = async (solid: string) => {
-            const switches = await renderSwitches(page(solid), true)
-            return SWITCHES.map((id) => ({ width: switches[id].width, border: asRgb(switches[id].border!) }))
-        }
-        // With it, as the check writes them past a border-none: 1px each, the outline's #D0CFCD and the border's #9A9893
-        expect(await drawn(" !border-solid")).toEqual([{ width: "1px", border: "rgb(208, 207, 205)" }, { width: "1px", border: "rgb(154, 152, 147)" }])
-        // Without it, neither is drawn at all
-        expect((await drawn("")).map(({ width }) => width)).toEqual(["0px", "0px"])
-    }, 90_000)
-
     it("but the ! fix without the variable declared paints nothing either", async () => {
         const switches = await renderSwitches(RUN4_SETTINGS_INITIAL.replaceAll("peer-checked:c-primary-bg", "peer-checked:!bg-[var(--c-primary)]"))
         expect(switches[SWITCHES[0]].track).not.toBe(PRIMARY)

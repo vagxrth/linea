@@ -719,19 +719,6 @@ const styleOf = (node: HtmlElement, parent: ComputedStyle, sheet: StyleSheet, wi
     }
 }
 
-// One element's style as it would be with other classes (a fix applied to it): the page's own rules,
-// its inline style and the new classes in the cascade, as the browser would pick between them, under its
-// parent's style. The element keeps its place in the tree, so a rule's combinators still read it there.
-export const styleWithClasses = (node: HtmlElement, classes: string[], parent: ComputedStyle, sheet: StyleSheet, width: number): ComputedStyle => {
-    const own = node.classes
-    node.classes = classes
-    try {
-        return styleOf(node, parent, sheet, width)
-    } finally {
-        node.classes = own
-    }
-}
-
 // Every element's computed style. `width` is the frame's, for media queries and sm:/md: classes.
 // Each element comes after its parent, walked with a list rather than recursion, so a page nested
 // thousands deep can't overflow the call stack.
